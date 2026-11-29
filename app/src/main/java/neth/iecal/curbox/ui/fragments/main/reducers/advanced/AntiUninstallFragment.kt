@@ -5,6 +5,8 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.InputFilter
+import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -30,6 +32,7 @@ import kotlinx.coroutines.withContext
 import neth.iecal.curbox.R
 import neth.iecal.curbox.data.models.AntiUninstallConfig
 import neth.iecal.curbox.data.models.AntiUninstallMode
+import neth.iecal.curbox.ui.activity.LoginActivity
 import neth.iecal.curbox.utils.AntiUninstallManager
 import neth.iecal.curbox.utils.DataStoreManager
 import neth.iecal.curbox.utils.ServiceProtectionManager
@@ -228,9 +231,10 @@ class AntiUninstallFragment : Fragment() {
 
     private fun onEnableClicked() {
         when (selectedMode) {
-            AntiUninstallMode.PASSWORD -> showSetPasswordDialog { hash ->
+            AntiUninstallMode.PASSWORD -> {
+                // Reuse the app's six digit code instead of setting a second password.
                 pendingMode = AntiUninstallMode.PASSWORD
-                pendingHash = hash
+                pendingHash = LoginActivity.loginHash(requireContext())
                 requestAdminThenEnable()
             }
             AntiUninstallMode.TIMED -> {
@@ -289,7 +293,10 @@ class AntiUninstallFragment : Fragment() {
     private fun onTurnOffClicked() {
         when (latestConfig.mode) {
             AntiUninstallMode.PASSWORD -> showVerifyPasswordDialog { typed ->
-                val stored = latestConfig.passwordHash
+                // Local protection lifts with the app's six digit code, read live so a changed
+                // code works at once. An admin managed phone still uses the admin's own code.
+                val stored = if (latestConfig.adminManaged) latestConfig.passwordHash
+                else LoginActivity.loginHash(requireContext())
                 viewLifecycleOwner.lifecycleScope.launch {
                     // The admin's code verifier is PBKDF2, which takes a moment.
                     val ok = withContext(Dispatchers.Default) { AntiUninstallManager.verifyPassword(typed, stored) }
@@ -341,33 +348,12 @@ class AntiUninstallFragment : Fragment() {
         }
     }
 
-    private fun showSetPasswordDialog(onPassword: (hash: String) -> Unit) {
-        val dialogView = layoutInflater.inflate(R.layout.dialog_anti_uninstall_password, null)
-        val passwordField = dialogView.findViewById<TextInputEditText>(R.id.input_password)
-        val confirmField = dialogView.findViewById<TextInputEditText>(R.id.input_confirm)
-
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.anti_uninstall_set_password_title)
-            .setView(dialogView)
-            .setNegativeButton(R.string.anti_uninstall_cancel, null)
-            .setPositiveButton(R.string.anti_uninstall_save) { _, _ ->
-                val password = passwordField.text?.toString().orEmpty()
-                val confirm = confirmField.text?.toString().orEmpty()
-                when {
-                    password.length < 4 ->
-                        Toast.makeText(requireContext(), R.string.anti_uninstall_password_too_short, Toast.LENGTH_SHORT).show()
-                    password != confirm ->
-                        Toast.makeText(requireContext(), R.string.anti_uninstall_password_mismatch, Toast.LENGTH_SHORT).show()
-                    else -> onPassword(AntiUninstallManager.hashPassword(password))
-                }
-            }
-            .show()
-    }
-
     private fun showVerifyPasswordDialog(onPassword: (password: String) -> Unit) {
         val dialogView = layoutInflater.inflate(R.layout.dialog_anti_uninstall_password, null)
         val passwordField = dialogView.findViewById<TextInputEditText>(R.id.input_password)
-        // Only a single field is needed to confirm an existing password.
+        passwordField.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        passwordField.filters = arrayOf(InputFilter.LengthFilter(LoginActivity.PASSWORD_LENGTH))
+        // Only a single field is needed to confirm an existing code.
         dialogView.findViewById<TextInputLayout>(R.id.input_layout_confirm).isVisible = false
 
         MaterialAlertDialogBuilder(requireContext())

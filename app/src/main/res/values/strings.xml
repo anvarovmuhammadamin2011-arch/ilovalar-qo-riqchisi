@@ -6,15 +6,27 @@
 
     <!-- App login / password gate -->
     <string name="login_register_subtitle">Create a password to protect this app</string>
-    <string name="login_login_subtitle">Enter your password to continue</string>
+    <string name="login_login_subtitle">Enter your 6 digit code to continue</string>
     <string name="login_name_hint">Your name (optional)</string>
-    <string name="login_password_hint">Password</string>
+    <string name="login_password_hint">6 digit code</string>
     <string name="login_confirm_hint">Confirm password</string>
     <string name="login_register_button">Register</string>
-    <string name="login_login_button">Login</string>
+    <string name="login_login_button">Open</string>
     <string name="login_password_too_short">Password must be at least 4 characters</string>
     <string name="login_password_mismatch">Passwords do not match</string>
-    <string name="login_wrong_password">Wrong password</string>
+    <string name="login_wrong_password">Wrong code</string>
+    <string name="login_code_length">The code must be 6 digits</string>
+    <string name="login_code_mismatch">The codes do not match</string>
+
+    <!-- Change the app code -->
+    <string name="change_password_button">Change code</string>
+    <string name="change_password_title">Change code</string>
+    <string name="change_password_current_hint">Current code</string>
+    <string name="change_password_new_hint">New 6 digit code</string>
+    <string name="change_password_confirm_hint">Confirm new code</string>
+    <string name="change_password_save">Save</string>
+    <string name="change_password_wrong_current">Current code is wrong</string>
+    <string name="change_password_success">Code changed</string>
 
     <!-- Curbox user design system components -->
     <string name="pill_allowed">Allowed</string>
@@ -729,7 +741,7 @@
     <string name="anti_uninstall_status_unlocking_title">Turning off soon</string>
     <string name="anti_uninstall_status_unlocking_body">Protection turns off in %1$s.</string>
 
-    <string name="anti_uninstall_summary_password">Your password is required to turn off protection.</string>
+    <string name="anti_uninstall_summary_password">To turn this off, enter your 6 digit app code.</string>
     <plurals name="anti_uninstall_summary_timed">
         <item quantity="one">After you request it, protection turns off in %1$d day.</item>
         <item quantity="other">After you request it, protection turns off in %1$d days.</item>
@@ -737,8 +749,8 @@
     <string name="anti_uninstall_summary_cooldown">A one day wait is required to turn off protection. The request can be cancelled at any time.</string>
 
     <string name="anti_uninstall_pick_mode">How should protection be turned off?</string>
-    <string name="anti_uninstall_mode_password_title">Password</string>
-    <string name="anti_uninstall_mode_password_desc">Turn off protection immediately with a password.</string>
+    <string name="anti_uninstall_mode_password_title">App code</string>
+    <string name="anti_uninstall_mode_password_desc">Turn off protection right away with your 6 digit app code.</string>
     <string name="anti_uninstall_mode_timed_title">Timed</string>
     <string name="anti_uninstall_mode_timed_desc">Turn off on its own after a set number of days.</string>
     <string name="anti_uninstall_mode_cooldown_title">One day wait</string>
@@ -755,7 +767,7 @@
     <string name="anti_uninstall_save">Save</string>
 
     <string name="anti_uninstall_set_password_title">Set a password</string>
-    <string name="anti_uninstall_enter_password_title">Enter your password</string>
+    <string name="anti_uninstall_enter_password_title">Enter your app code</string>
     <string name="anti_uninstall_password_hint">Password</string>
     <string name="anti_uninstall_password_confirm_hint">Type it again</string>
     <string name="anti_uninstall_password_too_short">Pick a password with at least four letters.</string>

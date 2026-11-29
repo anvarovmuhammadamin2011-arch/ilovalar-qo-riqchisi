@@ -1,13 +1,21 @@
 package neth.iecal.curbox.ui.activity
 
+import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Bundle
+import android.text.InputFilter
+import android.text.InputType
 import android.view.View
+import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import neth.iecal.curbox.BuildConfig
 import neth.iecal.curbox.R
 import neth.iecal.curbox.databinding.ActivityLoginBinding
@@ -16,10 +24,11 @@ import neth.iecal.curbox.utils.AntiUninstallManager
 /**
  * First screen shown when the app is opened from the launcher.
  *
- * On a fresh install no password exists yet, so this registers one (set a
- * password once). On every later open it asks for that password before the
- * main UI is reachable. The hash is stored locally with the same hashing the
- * anti uninstall feature already uses, so there is one place that defines it.
+ * A six digit admin code guards the app. It starts as [DEFAULT_PASSWORD] on a
+ * fresh install and the admin can change it from here. The correct code must be
+ * entered every time before the main UI is reachable, in every flavor. The hash
+ * is stored locally with the same hashing the anti uninstall feature uses, so
+ * there is one place that defines it.
  */
 class LoginActivity : AppCompatActivity() {
 
@@ -27,11 +36,6 @@ class LoginActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // With the admin link, people sign in with accounts from Curbox Admin instead.
-        if (BuildConfig.SUPPORTS_ADMIN_LINK) {
-            proceed()
-            return
-        }
         enableEdgeToEdge()
         binding = ActivityLoginBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -44,56 +48,91 @@ class LoginActivity : AppCompatActivity() {
         }
 
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        // Seed the default code once so there is always a code to check against.
+        if (prefs.getString(KEY_LOGIN_HASH, "").isNullOrEmpty()) {
+            prefs.edit()
+                .putString(KEY_LOGIN_HASH, AntiUninstallManager.hashPassword(DEFAULT_PASSWORD))
+                .apply()
+        }
+
+        // The old register and name fields are gone: the code is always set.
+        binding.tvSubtitle.setText(R.string.login_login_subtitle)
+        binding.inputLayoutName.visibility = View.GONE
+        binding.inputLayoutConfirm.visibility = View.GONE
+        binding.btnSubmit.setText(R.string.login_login_button)
+        asPinField(binding.inputPassword)
+
+        binding.btnSubmit.setOnClickListener { handleLogin(prefs) }
+        binding.btnChangePassword.setOnClickListener { showChangePasswordDialog(prefs) }
+    }
+
+    private fun handleLogin(prefs: SharedPreferences) {
+        val code = binding.inputPassword.text?.toString().orEmpty()
+        binding.inputLayoutPassword.error = null
         val storedHash = prefs.getString(KEY_LOGIN_HASH, "").orEmpty()
-        val isRegister = storedHash.isEmpty()
-
-        if (isRegister) {
-            binding.tvSubtitle.setText(R.string.login_register_subtitle)
-            binding.inputLayoutName.visibility = View.VISIBLE
-            binding.inputLayoutConfirm.visibility = View.VISIBLE
-            binding.btnSubmit.setText(R.string.login_register_button)
-        } else {
-            binding.tvSubtitle.setText(R.string.login_login_subtitle)
-            binding.inputLayoutName.visibility = View.GONE
-            binding.inputLayoutConfirm.visibility = View.GONE
-            binding.btnSubmit.setText(R.string.login_login_button)
-        }
-
-        binding.btnSubmit.setOnClickListener {
-            if (isRegister) handleRegister(prefs) else handleLogin(storedHash)
-        }
-    }
-
-    private fun handleRegister(prefs: SharedPreferences) {
-        val password = binding.inputPassword.text?.toString().orEmpty()
-        val confirm = binding.inputConfirm.text?.toString().orEmpty()
-        binding.inputLayoutPassword.error = null
-        binding.inputLayoutConfirm.error = null
-        when {
-            password.length < MIN_PASSWORD_LENGTH ->
-                binding.inputLayoutPassword.error = getString(R.string.login_password_too_short)
-            password != confirm ->
-                binding.inputLayoutConfirm.error = getString(R.string.login_password_mismatch)
-            else -> {
-                val name = binding.inputName.text?.toString()?.trim().orEmpty()
-                prefs.edit()
-                    .putString(KEY_LOGIN_HASH, AntiUninstallManager.hashPassword(password))
-                    .putString(KEY_LOGIN_NAME, name)
-                    .apply()
-                proceed()
-            }
-        }
-    }
-
-    private fun handleLogin(storedHash: String) {
-        val password = binding.inputPassword.text?.toString().orEmpty()
-        binding.inputLayoutPassword.error = null
-        if (AntiUninstallManager.hashPassword(password) == storedHash) {
+        if (AntiUninstallManager.verifyPassword(code, storedHash)) {
             proceed()
         } else {
             binding.inputLayoutPassword.error = getString(R.string.login_wrong_password)
         }
     }
+
+    private fun showChangePasswordDialog(prefs: SharedPreferences) {
+        val view = layoutInflater.inflate(R.layout.dialog_change_password, null)
+        val currentLayout = view.findViewById<TextInputLayout>(R.id.layout_current)
+        val current = view.findViewById<TextInputEditText>(R.id.input_current)
+        val newLayout = view.findViewById<TextInputLayout>(R.id.layout_new)
+        val newCode = view.findViewById<TextInputEditText>(R.id.input_new)
+        val confirmLayout = view.findViewById<TextInputLayout>(R.id.layout_confirm)
+        val confirm = view.findViewById<TextInputEditText>(R.id.input_confirm)
+        asPinField(current)
+        asPinField(newCode)
+        asPinField(confirm)
+
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.change_password_title)
+            .setView(view)
+            .setPositiveButton(R.string.change_password_save, null)
+            .setNegativeButton(android.R.string.cancel, null)
+            .create()
+
+        // Keep the dialog open on a bad entry instead of closing on every tap.
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                currentLayout.error = null
+                newLayout.error = null
+                confirmLayout.error = null
+                val storedHash = prefs.getString(KEY_LOGIN_HASH, "").orEmpty()
+                val cur = current.text?.toString().orEmpty()
+                val fresh = newCode.text?.toString().orEmpty()
+                val again = confirm.text?.toString().orEmpty()
+                when {
+                    !AntiUninstallManager.verifyPassword(cur, storedHash) ->
+                        currentLayout.error = getString(R.string.change_password_wrong_current)
+                    !isValidPin(fresh) ->
+                        newLayout.error = getString(R.string.login_code_length)
+                    fresh != again ->
+                        confirmLayout.error = getString(R.string.login_code_mismatch)
+                    else -> {
+                        prefs.edit()
+                            .putString(KEY_LOGIN_HASH, AntiUninstallManager.hashPassword(fresh))
+                            .apply()
+                        Toast.makeText(this, R.string.change_password_success, Toast.LENGTH_SHORT).show()
+                        dialog.dismiss()
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun asPinField(field: TextInputEditText) {
+        field.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        field.filters = arrayOf(InputFilter.LengthFilter(PASSWORD_LENGTH))
+    }
+
+    private fun isValidPin(code: String): Boolean =
+        code.length == PASSWORD_LENGTH && code.all { it.isDigit() }
 
     private fun proceed() {
         // Full flavor: one login for everyone (admin or user), no role to pick first.
@@ -103,9 +142,20 @@ class LoginActivity : AppCompatActivity() {
     }
 
     companion object {
-        private const val PREFS = "AppPreferences"
-        private const val KEY_LOGIN_HASH = "appLoginHash"
-        private const val KEY_LOGIN_NAME = "appLoginName"
-        private const val MIN_PASSWORD_LENGTH = 4
+        const val PREFS = "AppPreferences"
+        const val KEY_LOGIN_HASH = "appLoginHash"
+        const val PASSWORD_LENGTH = 6
+        private const val DEFAULT_PASSWORD = "123456"
+
+        /**
+         * The current app code hash, or the default code's hash when none is stored yet.
+         * This is the single source of truth for the six digit code, shared with the anti
+         * uninstall screen so the same code opens the app and lifts protection.
+         */
+        fun loginHash(context: Context): String {
+            val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_LOGIN_HASH, "").orEmpty()
+            return stored.ifEmpty { AntiUninstallManager.hashPassword(DEFAULT_PASSWORD) }
+        }
     }
 }
