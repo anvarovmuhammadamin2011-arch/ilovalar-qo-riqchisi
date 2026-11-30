@@ -575,6 +575,9 @@ public class CurboxAdmin {
                     case "/api/device/message-image":
                         deviceMessageImage(ex);
                         return;
+                    case "/api/admin/screen-frame":
+                        if (requireAdmin(ex)) adminScreenFrame(ex);
+                        return;
                     case "/api/admin/overview":
                         if (requireAdmin(ex)) adminOverview(ex);
                         return;
@@ -627,6 +630,12 @@ public class CurboxAdmin {
                         return;
                     case "/api/admin/focus":
                         if (requireAdmin(ex)) adminFocus(ex);
+                        return;
+                    case "/api/admin/live-view":
+                        if (requireAdmin(ex)) adminLiveView(ex);
+                        return;
+                    case "/api/device/screen-frame":
+                        deviceScreenFrame(ex);
                         return;
                     case "/api/admin/users/import":
                         if (requireAdmin(ex)) adminImportUsers(ex);
@@ -970,6 +979,7 @@ public class CurboxAdmin {
             // Time left, not a clock time, so a phone with a wrong clock still ends on time.
             long focusLeft = num(device, "focusUntil") - System.currentTimeMillis();
             out.put("focusLeftMs", Math.max(0L, focusLeft));
+            out.put("liveView", Boolean.TRUE.equals(device.get("liveView")));
             sendJson(ex, 200, out);
         }
     }
@@ -1141,6 +1151,126 @@ public class CurboxAdmin {
         try (OutputStream os = ex.getResponseBody()) {
             os.write(bytes);
         }
+    }
+
+    // ------------------------------------------------------ live screen view
+
+    static final int MAX_FRAME_BYTES = 2_000_000;
+
+    static Path framesDir() {
+        return DATA_DIR.resolve("frames");
+    }
+
+    /** Reads the raw request body, up to max bytes. */
+    static byte[] readBody(HttpExchange ex, int max) throws IOException {
+        try (InputStream is = ex.getRequestBody()) {
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[16384];
+            int n;
+            int total = 0;
+            while ((n = is.read(chunk)) >= 0) {
+                total += n;
+                if (total > max) throw new IOException("too_large");
+                buf.write(chunk, 0, n);
+            }
+            return buf.toByteArray();
+        }
+    }
+
+    /** A device uploads one JPEG screen frame (raw body) while live view is on. */
+    static void deviceScreenFrame(HttpExchange ex) throws IOException {
+        String token = header(ex, "X-Device-Token");
+        String id;
+        boolean wanted;
+        synchronized (LOCK) {
+            Map<String, Object> device = token.isEmpty() ? null : findIn(devices, "token", token);
+            if (device == null) {
+                sendJson(ex, 403, error("unknown_device"));
+                return;
+            }
+            id = str(device, "id");
+            wanted = Boolean.TRUE.equals(device.get("liveView"));
+        }
+        byte[] bytes = readBody(ex, MAX_FRAME_BYTES);
+        if (!wanted) {
+            // Admin turned it off between syncs: accept but drop the frame.
+            sendJson(ex, 200, ok());
+            return;
+        }
+        if (bytes.length < 3 || bytes[0] != (byte) 0xFF || bytes[1] != (byte) 0xD8) {
+            sendJson(ex, 400, error("not_jpeg"));
+            return;
+        }
+        Files.createDirectories(framesDir());
+        Path tmp = framesDir().resolve(id + ".jpg.tmp");
+        Files.write(tmp, bytes);
+        Files.move(tmp, framesDir().resolve(id + ".jpg"), StandardCopyOption.REPLACE_EXISTING);
+        synchronized (LOCK) {
+            Map<String, Object> device = findIn(devices, "id", id);
+            if (device != null) {
+                device.put("lastFrameAt", System.currentTimeMillis());
+            }
+        }
+        sendJson(ex, 200, ok());
+    }
+
+    /** Admin fetches the latest frame of a device. */
+    static void adminScreenFrame(HttpExchange ex) throws IOException {
+        String id = query(ex).getOrDefault("deviceId", "");
+        if (!id.matches("[A-Za-z0-9_-]{1,64}")) {
+            sendJson(ex, 404, error("no_frame"));
+            return;
+        }
+        Path path = framesDir().resolve(id + ".jpg");
+        if (!Files.exists(path)) {
+            sendJson(ex, 404, error("no_frame"));
+            return;
+        }
+        byte[] bytes = Files.readAllBytes(path);
+        ex.getResponseHeaders().set("Content-Type", "image/jpeg");
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        securityHeaders(ex);
+        ex.sendResponseHeaders(200, bytes.length);
+        try (OutputStream os = ex.getResponseBody()) {
+            os.write(bytes);
+        }
+    }
+
+    /** Admin turns live view on or off for one or more devices. */
+    static void adminLiveView(HttpExchange ex) throws IOException {
+        Map<String, Object> body = readJsonObject(ex);
+        boolean on = Boolean.TRUE.equals(body.get("on"));
+        List<String> ids = cleanList(body.get("deviceIds"), false);
+        int updated = 0;
+        synchronized (LOCK) {
+            for (Map<String, Object> device : devices) {
+                if (!ids.contains(str(device, "id"))) continue;
+                if ("windows".equals(str(device, "platform"))) continue;
+                if (on) {
+                    device.put("liveView", true);
+                } else {
+                    device.remove("liveView");
+                    device.remove("lastFrameAt");
+                }
+                markChanged(device);
+                logActivity(actor(), "live_view", on ? "on" : "off", "ok", device);
+                updated++;
+            }
+            if (updated > 0) save();
+        }
+        if (!on) {
+            for (String id : ids) {
+                if (id.matches("[A-Za-z0-9_-]{1,64}")) {
+                    try {
+                        Files.deleteIfExists(framesDir().resolve(id + ".jpg"));
+                    } catch (IOException ignored) {
+                    }
+                }
+            }
+        }
+        Map<String, Object> out = ok();
+        out.put("updated", updated);
+        sendJson(ex, 200, out);
     }
 
     // ----------------------------------------------------------- admin routes

@@ -104,6 +104,9 @@
     <string name="user_profile_managed">Admin boshqaruvida</string>
     <string name="user_profile_download_title">MBSI ni yuklab olish</string>
     <string name="user_profile_download_caption">Boshqa telefonga o‘rnatish uchun shu QR ni skaner qiling.</string>
+    <string name="live_view_notif_channel">Ekran ko‘rinishi</string>
+    <string name="live_view_notif_title">Ekran kuzatilmoqda</string>
+    <string name="live_view_notif_text">Admin bu ekranni ko‘rib turibdi.</string>
     <string name="user_profile_computer">Server</string>
     <string name="user_profile_device">Bu telefon</string>
     <string name="user_profile_version">Ilova versiyasi</string>

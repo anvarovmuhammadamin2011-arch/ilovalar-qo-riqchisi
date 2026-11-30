@@ -75,6 +75,29 @@ object AdminLinkClient {
         return s.trimEnd('/')
     }
 
+    /** POSTs a raw binary body (e.g. a JPEG screen frame). Blocks; call off the main thread. */
+    fun postBytes(serverUrl: String, path: String, bytes: ByteArray, contentType: String, deviceToken: String? = null): Response {
+        val connection = URL(serverUrl + path).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = TIMEOUT_MS
+            connection.readTimeout = TIMEOUT_MS
+            connection.doOutput = true
+            connection.setFixedLengthStreamingMode(bytes.size)
+            connection.setRequestProperty("Content-Type", contentType)
+            if (!deviceToken.isNullOrEmpty()) {
+                connection.setRequestProperty("X-Device-Token", deviceToken)
+            }
+            connection.outputStream.use { it.write(bytes) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            return Response(code, text)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     fun post(serverUrl: String, path: String, body: JSONObject, deviceToken: String? = null): Response {
         val connection = URL(serverUrl + path).openConnection() as HttpURLConnection
         try {

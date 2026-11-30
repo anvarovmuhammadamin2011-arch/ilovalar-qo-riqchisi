@@ -16,6 +16,11 @@
         android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
         tools:node="remove" />
 
+    <!-- Live screen view is an admin-link feature, absent from Play builds. -->
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"
+        tools:node="remove" />
+
     <application>
         <!-- Anti uninstall relies on device admin, which Play Store builds drop. -->
         <receiver
@@ -34,6 +39,15 @@
         <!-- The UI hider's node inspection service is dropped as well. -->
         <service
             android:name=".services.NodePickerService"
+            tools:node="remove" />
+
+        <!-- Live screen view (admin-link feature) is dropped from Play builds. -->
+        <service
+            android:name=".services.ScreenCaptureService"
+            tools:node="remove" />
+
+        <activity
+            android:name=".ui.activity.ScreenCaptureConsentActivity"
             tools:node="remove" />
     </application>
 </manifest>

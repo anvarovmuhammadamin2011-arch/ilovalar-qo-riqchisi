@@ -392,6 +392,10 @@ function button(text, className, iconName, onClick) {
 // English is written in the code. Uzbek comes from this dictionary: whole texts first,
 // then patterns for texts with names or numbers. Pages are translated as they are drawn.
 const UZ = {
+  "Live view": "Jonli ekran", "Start live view": "Jonli ekranni yoqish", "Stop live view": "Jonli ekranni to‘xtatish",
+  "Off": "O‘chiq", "Live view is available for phones only.": "Jonli ekran faqat telefonlar uchun.",
+  "Waiting for the phone to allow screen sharing…": "Telefon ekran uzatishga ruxsat berishini kutmoqda…",
+  "See the phone screen, refreshed every 1-2 seconds. The phone asks its owner to allow screen sharing and shows a notice while it is being viewed.": "Telefon ekranini ko‘ring, har 1-2 soniyada yangilanadi. Telefon egasidan ekran uzatishga ruxsat so‘raydi va ko‘rilayotganда bildirishnoma ko‘rsatadi.",
   "Never": "Hech qachon", "Just now": "Hozirgina", "Cancel": "Bekor qilish", "OK": "OK",
   "Hide password": "Parolni yashirish", "Show password": "Parolni ko‘rsatish",
   "Wrong login or password.": "Login yoki parol noto‘g‘ri.",
@@ -1651,8 +1655,9 @@ async function removeDevices(ids) {
 }
 
 // ---------------------------------------------------------------- device detail
-const DEVICE_TABS = ["overview", "apps", "sites", "protection", "activity"];
+const DEVICE_TABS = ["overview", "apps", "sites", "protection", "liveview", "activity"];
 const appView = { device: null, q: "", blockedOnly: false, sel: new Set() };
+let liveTimer = null;
 
 function currentDevice() {
   return overview && overview.devices.find((d) => d.id === route.id);
@@ -1674,7 +1679,7 @@ function mountDevice(content) {
 
   const tabs = el("div", "tabs");
   tabs.id = "devTabs";
-  const labels = { overview: "Overview", apps: "Apps", sites: "Websites", protection: "Protection", activity: "Activity" };
+  const labels = { overview: "Overview", apps: "Apps", sites: "Websites", protection: "Protection", liveview: "Live view", activity: "Activity" };
   for (const t of DEVICE_TABS) {
     const a = el("a", t === route.tab ? "active" : "", labels[t]);
     a.href = "#/devices/" + encodeURIComponent(route.id) + "/" + t;
@@ -1683,7 +1688,7 @@ function mountDevice(content) {
   }
   const panel = el("div", "stack");
   panel.id = "devPanel";
-  ({ overview: mountDevOverview, apps: mountDevApps, sites: mountDevSites, protection: mountDevProtection, activity: mountDevActivity })[route.tab](panel);
+  ({ overview: mountDevOverview, apps: mountDevApps, sites: mountDevSites, protection: mountDevProtection, liveview: mountDevLiveView, activity: mountDevActivity })[route.tab](panel);
   content.append(back, headCard, tabs, panel);
 }
 
@@ -1718,11 +1723,77 @@ function updateDevice() {
       }));
     head.appendChild(row);
   }
-  ({ overview: updateDevOverview, apps: updateDevApps, sites: updateDevSites, protection: updateDevProtection, activity: updateDevActivity })[route.tab](d);
+  ({ overview: updateDevOverview, apps: updateDevApps, sites: updateDevSites, protection: updateDevProtection, liveview: updateDevLiveView, activity: updateDevActivity })[route.tab](d);
 }
 
 function focusOn(d) { return d.focusUntil && d.focusUntil > Date.now(); }
 function clockTime(ms) { return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+
+// Live view: shows the phone screen as frames refreshed ~every 1.5s.
+function mountDevLiveView(panel) {
+  const id = route.id;
+  const card = el("section", "card");
+  card.append(
+    el("div", "title", "Live view"),
+    el("div", "tiny", "See the phone screen, refreshed every 1-2 seconds. The phone asks its owner to allow screen sharing and shows a notice while it is being viewed.")
+  );
+  const btnWrap = el("div", "head");
+  btnWrap.id = "liveBtnWrap";
+  const status = el("div", "tiny");
+  status.id = "liveStatus";
+  const img = el("img");
+  img.id = "liveImg";
+  img.alt = "Live screen";
+  img.style.cssText = "display:block;max-width:360px;width:100%;margin-top:12px;border-radius:14px;background:#000";
+  card.append(btnWrap, status, img);
+  panel.appendChild(card);
+
+  if (liveTimer) clearInterval(liveTimer);
+  liveTimer = setInterval(() => {
+    if (route.page !== "devices" || route.tab !== "liveview" || route.id !== id) {
+      clearInterval(liveTimer);
+      liveTimer = null;
+      return;
+    }
+    const d = currentDevice();
+    const im = $("liveImg");
+    if (!im) return;
+    if (d && d.liveView) {
+      im.src = "/api/admin/screen-frame?deviceId=" + encodeURIComponent(id) + "&t=" + Date.now();
+      im.style.display = "block";
+    } else {
+      im.removeAttribute("src");
+      im.style.display = "none";
+    }
+  }, 1500);
+}
+
+function updateDevLiveView(d) {
+  const wrap = $("liveBtnWrap");
+  const status = $("liveStatus");
+  if (!wrap) return;
+  if (isPc(d)) {
+    wrap.replaceChildren(el("div", "tiny", "Live view is available for phones only."));
+    if (status) status.textContent = "";
+    return;
+  }
+  wrap.replaceChildren(
+    d.liveView
+      ? button("Stop live view", "danger", "eye", () => setLiveView(d, false))
+      : button("Start live view", "primary", "eye", () => setLiveView(d, true))
+  );
+  if (status) {
+    status.textContent = d.liveView
+      ? (d.lastFrameAt ? "Live · last frame " + timeAgo(d.lastFrameAt) : "Waiting for the phone to allow screen sharing…")
+      : "Off";
+  }
+}
+
+async function setLiveView(d, on) {
+  await api("/api/admin/live-view", { deviceIds: [d.id], on });
+  await refresh();
+  update();
+}
 
 /** Focus time: until it ends, phones open only calls, the clock and emergency screens. */
 async function focusDialog(targets, all) {

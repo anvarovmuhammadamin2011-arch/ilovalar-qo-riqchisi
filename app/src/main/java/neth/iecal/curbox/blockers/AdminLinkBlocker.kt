@@ -370,6 +370,7 @@ class AdminLinkBlocker : BaseBlocker() {
                     messagePrefs.edit().putStringSet("ack", left).apply()
                 }
                 handleMessages(current, json.optJSONArray("messages"))
+                applyLiveView(json.optBoolean("liveView", false))
                 if (!ownerChecked) {
                     // Only a device owner can stop uninstalls; on a normal phone this does nothing.
                     ownerChecked = true
@@ -393,6 +394,17 @@ class AdminLinkBlocker : BaseBlocker() {
      * Shows the newest message from the admin on the whole screen, once. Every message in the
      * list is confirmed on the next sync, so the admin sees it was shown.
      */
+    /** Starts/stops live screen capture to match the admin's live-view switch. */
+    private fun applyLiveView(on: Boolean) {
+        if (on && !neth.iecal.curbox.services.ScreenCaptureService.active) {
+            val intent = Intent(service, neth.iecal.curbox.ui.activity.ScreenCaptureConsentActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { service.startActivity(intent) }
+        } else if (!on && neth.iecal.curbox.services.ScreenCaptureService.active) {
+            neth.iecal.curbox.services.ScreenCaptureService.stop(service)
+        }
+    }
+
     private fun handleMessages(current: AdminLinkConfig, array: JSONArray?) {
         if (array == null || array.length() == 0) return
         val messages = (0 until array.length()).mapNotNull { array.optJSONObject(it) }.filter { it.optString("id").isNotEmpty() }
