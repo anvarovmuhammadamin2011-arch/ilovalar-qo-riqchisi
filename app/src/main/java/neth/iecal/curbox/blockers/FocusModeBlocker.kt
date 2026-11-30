@@ -47,6 +47,18 @@ class FocusModeBlocker : BaseBlocker() {
         private const val TIMER_NOTIFICATION_ID = 1002
         const val INTENT_ACTION_REFRESH_FOCUS_MODE = "neth.iecal.curbox.refresh.focus_mode"
         const val INTENT_ACTION_UNSUSPEND_ALL = "neth.iecal.curbox.unsuspend_all_apps"
+
+        /** Dialer / phone apps that stay usable during focus so calls always work. */
+        val PHONE_PACKAGES = setOf(
+            "com.android.dialer",
+            "com.google.android.dialer",
+            "com.samsung.android.dialer",
+            "com.android.phone",
+            "com.android.server.telecom",
+            "com.android.incallui",
+            "com.android.contacts",
+            "com.google.android.contacts"
+        )
     }
 
     @Volatile private var focusModeData: ManualFocusModeData? = null
@@ -303,6 +315,13 @@ class FocusModeBlocker : BaseBlocker() {
         val essential = mutableSetOf("com.android.systemui")
         getDefaultLauncherPackageName(service.packageManager)?.let { essential.add(it) }
         getCurrentKeyboardPackageName(service)?.let { essential.add(it) }
+        // Calls must always work during focus: allow the dialer and phone apps so the user
+        // can make and answer calls even when everything else is blocked.
+        runCatching {
+            val tm = service.getSystemService(android.content.Context.TELECOM_SERVICE) as? android.telecom.TelecomManager
+            tm?.defaultDialerPackage?.let { essential.add(it) }
+        }
+        essential.addAll(PHONE_PACKAGES)
         essentialPackages = essential
 
         Log.d("essential package", essentialPackages.toString())

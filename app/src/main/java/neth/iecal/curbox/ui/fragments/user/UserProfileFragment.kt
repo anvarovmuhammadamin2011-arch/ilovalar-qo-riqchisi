@@ -37,6 +37,7 @@ class UserProfileFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         binding.rowVersion.subtitle = BuildConfig.VERSION_NAME
+        showDownloadQr()
         binding.rowPrivacy.setOnClickListener {
             com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.user_profile_privacy)
@@ -60,7 +61,6 @@ class UserProfileFragment : Fragment() {
                         val b = _binding ?: return@collect
                         b.tvUsername.text = config.username
                         b.tvAvatar.text = config.username.take(1).uppercase(Locale.getDefault())
-                        b.rowComputer.subtitle = config.serverUrl.removePrefix("http://")
                         b.rowDevice.subtitle = config.deviceName
                         b.tvLastSync.text = if (config.lastSyncMs > 0) {
                             getString(
@@ -84,6 +84,16 @@ class UserProfileFragment : Fragment() {
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
         if (!hidden && isResumed) refreshProtection()
+    }
+
+    /** A QR to download the MBSI app APK, so others can install it by scanning. */
+    private fun showDownloadQr() {
+        runCatching {
+            val url = neth.iecal.curbox.utils.AdminLinkClient.DEFAULT_SERVER_URL + "/download/mbsi.apk"
+            val bitmap = com.journeyapps.barcodescanner.BarcodeEncoder()
+                .encodeBitmap(url, com.google.zxing.BarcodeFormat.QR_CODE, 600, 600)
+            binding.imgDownloadQr.setImageBitmap(bitmap)
+        }
     }
 
     private fun checkLink(config: neth.iecal.curbox.data.models.AdminLinkConfig) {

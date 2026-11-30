@@ -88,14 +88,6 @@
                 android:paddingHorizontal="@dimen/curbox_space_l">
 
                 <neth.iecal.curbox.ui.components.AppRowView
-                    android:id="@+id/row_computer"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    app:rowIcon="@drawable/ic_computer"
-                    app:rowIconInCircle="true"
-                    app:rowTitle="@string/user_profile_computer" />
-
-                <neth.iecal.curbox.ui.components.AppRowView
                     android:id="@+id/row_device"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -140,6 +132,43 @@
                     app:rowIconInCircle="true"
                     app:rowSubtitle="@string/user_profile_sign_out_short"
                     app:rowTitle="@string/user_profile_sign_out" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/curbox_card_gap">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_horizontal"
+                android:orientation="vertical"
+                android:padding="@dimen/curbox_screen_padding">
+
+                <TextView
+                    style="@style/TextAppearance.Curbox.Section"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/user_profile_download_title" />
+
+                <ImageView
+                    android:id="@+id/img_download_qr"
+                    android:layout_width="200dp"
+                    android:layout_height="200dp"
+                    android:layout_marginTop="@dimen/curbox_space_l"
+                    android:background="@android:color/white"
+                    android:importantForAccessibility="no"
+                    android:padding="@dimen/curbox_space_s" />
+
+                <TextView
+                    style="@style/TextAppearance.Curbox.Caption"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/curbox_space_m"
+                    android:gravity="center"
+                    android:text="@string/user_profile_download_caption" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>

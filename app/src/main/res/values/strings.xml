@@ -119,6 +119,8 @@
     <string name="user_activity_empty_message">Apps used for a minute or more, and focus sessions, show up here.</string>
     <string name="user_profile_title">Profile</string>
     <string name="user_profile_managed">Managed by your admin</string>
+    <string name="user_profile_download_title">Download MBSI</string>
+    <string name="user_profile_download_caption">Scan this QR on another phone to install MBSI.</string>
     <string name="user_profile_computer">Server</string>
     <string name="user_profile_device">This phone</string>
     <string name="user_profile_version">App version</string>
@@ -1390,8 +1392,8 @@
     <string name="admin_block_site_title">Website restricted</string>
     <string name="admin_block_limit_title">Daily limit reached</string>
     <string name="admin_block_schedule_title">Not available right now</string>
-    <string name="admin_block_app_message">Your admin restricted this app.</string>
-    <string name="admin_block_site_message">Your admin restricted this website.</string>
+    <string name="admin_block_app_message">You can’t open this app — your admin has blocked it.</string>
+    <string name="admin_block_site_message">You can’t open this website — your admin has blocked it.</string>
     <string name="admin_block_scold_2">Again? It is still blocked. Close it and do something useful.</string>
     <string name="admin_block_scold_3">Third try! Put the phone down and open a book.</string>
     <string name="admin_block_scold_4">Are you even human? You were told: do not enter!</string>

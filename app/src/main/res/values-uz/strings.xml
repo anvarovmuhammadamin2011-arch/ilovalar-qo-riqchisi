@@ -102,6 +102,8 @@
     <string name="user_activity_empty_message">Bir daqiqa yoki undan koʻp ishlatilgan ilovalar va fokus seanslari shu yerda chiqadi.</string>
     <string name="user_profile_title">Profil</string>
     <string name="user_profile_managed">Admin boshqaruvida</string>
+    <string name="user_profile_download_title">MBSI ni yuklab olish</string>
+    <string name="user_profile_download_caption">Boshqa telefonga o‘rnatish uchun shu QR ni skaner qiling.</string>
     <string name="user_profile_computer">Server</string>
     <string name="user_profile_device">Bu telefon</string>
     <string name="user_profile_version">Ilova versiyasi</string>
@@ -235,8 +237,8 @@
     <string name="admin_block_site_title">Sayt cheklangan</string>
     <string name="admin_block_limit_title">Kunlik limit tugadi</string>
     <string name="admin_block_schedule_title">Hozir mavjud emas</string>
-    <string name="admin_block_app_message">Admin bu ilovani cheklagan.</string>
-    <string name="admin_block_site_message">Admin bu saytni cheklagan.</string>
+    <string name="admin_block_app_message">Bu ilovaga kirish mumkin emas — admin bloklagan.</string>
+    <string name="admin_block_site_message">Bu saytga kirish mumkin emas — admin bloklagan.</string>
     <string name="admin_block_scold_2">Yana kirdingmi? Bu hali ham yopiq. Yop va foydali ish bilan shugʻullan.</string>
     <string name="admin_block_scold_3">Uchinchi marta! Telefonni qoʻy, kitob oʻqi.</string>
     <string name="admin_block_scold_4">Odammisan oʻzi? Aytildiku: kirma!</string>

@@ -1150,8 +1150,12 @@ class WarningActivity : AppCompatActivity() {
         view.btnRemove.isEnabled = false
         lifecycleScope.launch {
             val settings = DataStoreManager(this@WarningActivity).settings.first()
-            // The admin's code: from uninstall protection, or straight from the admin's server.
-            val stored = settings.antiUninstallConfig2.passwordHash.ifEmpty { settings.adminLinkConfig.releaseVerifier }
+            // The admin's code: from uninstall protection, or the admin's server, and if the
+            // admin set neither, the device's six digit code (123456 by default). So there is
+            // always a code that lifts protection on an admin-linked device.
+            val stored = settings.antiUninstallConfig2.passwordHash
+                .ifEmpty { settings.adminLinkConfig.releaseVerifier }
+                .ifEmpty { LoginActivity.loginHash(this@WarningActivity) }
             val ok = stored.isNotEmpty() &&
                 withContext(Dispatchers.Default) { neth.iecal.curbox.utils.AntiUninstallManager.verifyPassword(code, stored) }
             view.btnRemove.isEnabled = true

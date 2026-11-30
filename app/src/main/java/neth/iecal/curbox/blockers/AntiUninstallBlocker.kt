@@ -65,7 +65,11 @@ class AntiUninstallBlocker : BaseBlocker() {
         settingsJob = CoroutineScope(Dispatchers.IO).launch {
             service.dataStoreManager.settings.collectLatest {
                 config = it.antiUninstallConfig2
-                adminCodeRequired = it.adminLinkConfig.isLinked() && it.adminLinkConfig.releaseVerifier.isNotEmpty()
+                // On any admin-linked device the granted permissions (accessibility, device
+                // admin, uninstall) are protected: turning them off needs the six digit code.
+                // This blocker only runs while accessibility is already ON, so it guards
+                // disabling, never the first-time enable during onboarding.
+                adminCodeRequired = it.adminLinkConfig.isLinked()
             }
         }
     }

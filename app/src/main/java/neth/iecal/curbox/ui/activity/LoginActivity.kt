@@ -24,11 +24,12 @@ import neth.iecal.curbox.utils.AntiUninstallManager
 /**
  * First screen shown when the app is opened from the launcher.
  *
- * A six digit admin code guards the app. It starts as [DEFAULT_PASSWORD] on a
- * fresh install and the admin can change it from here. The correct code must be
- * entered every time before the main UI is reachable, in every flavor. The hash
- * is stored locally with the same hashing the anti uninstall feature uses, so
- * there is one place that defines it.
+ * The six digit code ([DEFAULT_PASSWORD] by default) is NOT an entry password in
+ * the full flavor: opening the app never asks for it. It is kept only as the code
+ * that lifts uninstall protection (see the anti uninstall screen, which shares
+ * [loginHash]). In the full flavor the account sign in (AdminLinkActivity) is the
+ * only gate, so this screen passes straight through. In offline flavors with no
+ * account sign in, the code still guards the app on every open.
  */
 class LoginActivity : AppCompatActivity() {
 
@@ -36,6 +37,22 @@ class LoginActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        // Seed the default code once so the uninstall code always has something to check against.
+        if (prefs.getString(KEY_LOGIN_HASH, "").isNullOrEmpty()) {
+            prefs.edit()
+                .putString(KEY_LOGIN_HASH, AntiUninstallManager.hashPassword(DEFAULT_PASSWORD))
+                .apply()
+        }
+
+        // Full flavor: no entry password. The account sign in guards the app and the
+        // six digit code is only for lifting uninstall protection, so skip this screen.
+        if (BuildConfig.SUPPORTS_ADMIN_LINK) {
+            proceed()
+            return
+        }
+
         enableEdgeToEdge()
         binding = ActivityLoginBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -45,14 +62,6 @@ class LoginActivity : AppCompatActivity() {
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
             insets
-        }
-
-        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        // Seed the default code once so there is always a code to check against.
-        if (prefs.getString(KEY_LOGIN_HASH, "").isNullOrEmpty()) {
-            prefs.edit()
-                .putString(KEY_LOGIN_HASH, AntiUninstallManager.hashPassword(DEFAULT_PASSWORD))
-                .apply()
         }
 
         // The old register and name fields are gone: the code is always set.

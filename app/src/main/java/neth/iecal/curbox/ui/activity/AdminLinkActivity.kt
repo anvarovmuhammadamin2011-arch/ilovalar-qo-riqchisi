@@ -121,7 +121,9 @@ class AdminLinkActivity : AppCompatActivity(), FixedBrandColors {
             returningUser = current.isLinked() && current.username.isNotEmpty() && current.passwordHash.isNotEmpty() &&
                 (current.serverUrl == AdminLinkClient.DEFAULT_SERVER_URL || (chosen.isNotEmpty() && current.serverUrl == chosen))
             if (returningUser) {
-                showReturningUser()
+                // Already linked on this device: stay signed in, no password re-prompt
+                // until the user signs out (which clears the saved link).
+                openApp()
             } else if (savedInstanceState == null) {
                 // Everyone uses the internet server; an address is typed only after "another server".
                 checkComputer(0L)
