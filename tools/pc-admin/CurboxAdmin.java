@@ -3304,7 +3304,28 @@ public class CurboxAdmin {
         }
         // Phones linked before accounts existed have no user; they must log in again.
         if (devices.removeIf(d -> str(d, "user").isEmpty())) seeded = true;
+        // Internet deployments manage the admin login through env vars, so these stay the
+        // single source of truth even for an account already on the disk (Render restart
+        // applies a changed CURBOX_ADMIN_USER / CURBOX_ADMIN_PASSWORD to the live account).
+        if (applyEnvCredentials()) seeded = true;
         if (seeded) save();
+    }
+
+    /** Forces the admin login to the env vars when they are set; true when something changed. */
+    static boolean applyEnvCredentials() {
+        boolean changed = false;
+        String envUser = System.getenv("CURBOX_ADMIN_USER");
+        if (envUser != null && !envUser.trim().isEmpty() && !envUser.trim().equals(adminUser)) {
+            adminUser = envUser.trim();
+            changed = true;
+        }
+        String envPass = System.getenv("CURBOX_ADMIN_PASSWORD");
+        if (envPass != null && envPass.trim().length() >= 8 && !verifyPassword(envPass.trim(), adminHash)) {
+            adminHash = hashPassword(envPass.trim());
+            sessions.clear();
+            changed = true;
+        }
+        return changed;
     }
 
     /** Internet mode: the first admin password comes from the server settings, never a default. */

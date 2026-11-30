@@ -13,7 +13,11 @@ services:
     healthCheckPath: /
     autoDeploy: true
     envVars:
-      # Asked for when the Blueprint is created: the first admin password, 8 or more characters.
+      # The admin login name. Not a secret; change it here and redeploy to rename the account.
+      - key: CURBOX_ADMIN_USER
+        value: superadmin
+      # The admin password, 8 or more characters. Secret — set it in the Render dashboard,
+      # never in this file. On every deploy it becomes the live admin password.
       - key: CURBOX_ADMIN_PASSWORD
         sync: false
     disk:
