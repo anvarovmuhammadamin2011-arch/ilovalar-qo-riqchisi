@@ -255,6 +255,24 @@
   .modal ul { margin: 8px 0 0; padding-left: 20px; }
   #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--text); color: var(--surface); padding: 10px 18px; border-radius: 12px; font-weight: 600; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 60; }
   #toast.show { opacity: 1; }
+  /* Super admin — live wall of all connected phones */
+  .sa-sum { display: flex; flex-wrap: wrap; gap: 18px; margin-left: auto; }
+  .sa-sum b { font-size: 20px; font-weight: 800; }
+  .sa-sum .lab { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .sa-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; margin-top: 16px; }
+  .sa-tile { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; box-shadow: var(--shadow); display: flex; flex-direction: column; }
+  .sa-tile.off { opacity: .66; }
+  .sa-screen { position: relative; aspect-ratio: 9 / 16; background: #0B0D14; display: grid; place-items: center; overflow: hidden; }
+  .sa-screen img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .sa-screen > svg.ic { width: 44px; height: 44px; color: #3A3F55; }
+  .sa-screen .sa-live { position: absolute; top: 8px; left: 8px; background: var(--err); color: #fff; font-size: 11px; font-weight: 800; letter-spacing: .06em; padding: 3px 8px; border-radius: 99px; display: inline-flex; align-items: center; gap: 5px; }
+  .sa-screen .sa-live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: sa-blink 1.2s infinite; }
+  @keyframes sa-blink { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+  .sa-screen .sa-wait { position: absolute; inset: 0; display: grid; place-items: center; color: #9AA0B8; font-size: 12px; text-align: center; padding: 12px; }
+  .sa-info { padding: 10px 12px 4px; }
+  .sa-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sa-actions { display: flex; gap: 8px; padding: 0 12px 12px; margin-top: auto; }
+  .sa-actions button { flex: 1; justify-content: center; }
 </style>
 </head>
 <body>
@@ -395,6 +413,12 @@ const UZ = {
   "Live view": "Jonli ekran", "Start live view": "Jonli ekranni yoqish", "Stop live view": "Jonli ekranni to‘xtatish",
   "Off": "O‘chiq", "Live view is available for phones only.": "Jonli ekran faqat telefonlar uchun.",
   "Waiting for the phone to allow screen sharing…": "Telefon ekran uzatishga ruxsat berishini kutmoqda…",
+  "Super admin": "Super admin",
+  "Every connected phone in one place. Watch any screen live.": "Barcha ulangan telefonlar bir joyda. Istalgan ekranni jonli ko‘ring.",
+  "Live now": "Hozir jonli", "Watch all online": "Barcha onlaynni ko‘rish", "Stop all": "Hammasini to‘xtatish",
+  "No phones connected yet.": "Hali birorta telefon ulanmagan.",
+  "Watch": "Ko‘rish", "Stop": "To‘xtatish", "Open": "Ochish",
+  "No online phones to watch.": "Ko‘rish uchun onlayn telefon yo‘q.", "No live screens to stop.": "To‘xtatish uchun jonli ekran yo‘q.",
   "See the phone screen, refreshed every 1-2 seconds. The phone asks its owner to allow screen sharing and shows a notice while it is being viewed.": "Telefon ekranini ko‘ring, har 1-2 soniyada yangilanadi. Telefon egasidan ekran uzatishga ruxsat so‘raydi va ko‘rilayotganда bildirishnoma ko‘rsatadi.",
   "Never": "Hech qachon", "Just now": "Hozirgina", "Cancel": "Bekor qilish", "OK": "OK",
   "Hide password": "Parolni yashirish", "Show password": "Parolni ko‘rsatish",
@@ -995,6 +1019,7 @@ $("loginUser").onkeydown = (e) => { if (e.key === "Enter") $("loginPass").focus(
 // ---------------------------------------------------------------- shell
 const PAGES = [
   { id: "dashboard", label: "Dashboard", icon: "dashboard" },
+  { id: "superadmin", label: "Super admin", icon: "shield" },
   { id: "devices", label: "Devices", icon: "devices" },
   { id: "websites", label: "Websites", icon: "globe" },
   { id: "groups", label: "Groups", icon: "users" },
@@ -1089,14 +1114,14 @@ function mount() {
   content.replaceChildren();
   memo = {};
   if (route.page === "devices" && route.id) mountDevice(content);
-  else ({ dashboard: mountDashboard, devices: mountDevices, users: mountUsers, activity: mountActivity, reports: mountReports, screentime: mountScreenTime, schedules: mountSchedules, groups: mountGroups, profiles: mountProfiles, websites: mountWebsites, settings: mountSettings })[route.page](content);
+  else ({ dashboard: mountDashboard, superadmin: mountSuperAdmin, devices: mountDevices, users: mountUsers, activity: mountActivity, reports: mountReports, screentime: mountScreenTime, schedules: mountSchedules, groups: mountGroups, profiles: mountProfiles, websites: mountWebsites, settings: mountSettings })[route.page](content);
   update();
 }
 
 function update() {
   if (!overview || $("app").classList.contains("hidden")) return;
   if (route.page === "devices" && route.id) updateDevice();
-  else ({ dashboard: updateDashboard, devices: updateDevices, users: updateUsers, activity: updateActivity, reports: updateReports, screentime: updateScreenTime, schedules: updateSchedules, groups: updateGroups, profiles: updateProfiles, websites: updateWebsites, settings: updateSettings })[route.page]();
+  else ({ dashboard: updateDashboard, superadmin: updateSuperAdmin, devices: updateDevices, users: updateUsers, activity: updateActivity, reports: updateReports, screentime: updateScreenTime, schedules: updateSchedules, groups: updateGroups, profiles: updateProfiles, websites: updateWebsites, settings: updateSettings })[route.page]();
 }
 
 function setTitle(text) {
@@ -1207,6 +1232,116 @@ const STAT_DEFS = [
   { key: "apps", label: "Blocked apps", icon: "ban", color: "--err", soft: "--err-soft" },
   { key: "sites", label: "Blocked websites", icon: "globe", color: "--warn", soft: "--warn-soft" }
 ];
+
+// ---------------------------------------------------------------- super admin
+// One wall of every connected phone; any screen can be watched live. The admin
+// account is the super admin — it already sees and controls all devices.
+let saTimer = 0;
+
+function mountSuperAdmin(content) {
+  setTitle("Super admin");
+  const head = card("Super admin", "shield", "Every connected phone in one place. Watch any screen live.");
+  const bar = el("div", "head");
+  const sum = el("div", "sa-sum");
+  sum.id = "saSum";
+  const actions = el("div", "head");
+  actions.append(
+    button("Watch all online", "primary small", "eye", () => setLiveViewMany(true)),
+    button("Stop all", "ghost small", "eye", () => setLiveViewMany(false))
+  );
+  bar.append(sum, actions);
+  head.appendChild(bar);
+  const wall = el("div", "sa-wall");
+  wall.id = "saWall";
+  content.append(head, wall);
+  if (saTimer) clearInterval(saTimer);
+  saTimer = setInterval(() => {
+    if (route.page !== "superadmin") { clearInterval(saTimer); saTimer = 0; return; }
+    refreshSaFrames();
+  }, 1500);
+}
+
+// Only what the wall shows; lastFrameAt moves every frame and is deliberately left out
+// so a live tile is not torn down and rebuilt on every poll.
+function saKey() {
+  return overview.devices.filter((d) => !isPc(d)).map((d) => [d.id, d.name, d.user, d.online, !!d.liveView]);
+}
+
+function updateSuperAdmin() {
+  const phones = overview.devices.filter((d) => !isPc(d));
+  const online = phones.filter((d) => d.online).length;
+  const live = phones.filter((d) => d.liveView).length;
+  const sum = $("saSum");
+  if (sum) {
+    sum.replaceChildren();
+    for (const [n, lab] of [[phones.length, "Phones"], [online, "Online"], [live, "Live now"]]) {
+      const box = el("div");
+      box.append(el("b", "", String(n)), el("div", "lab", lab));
+      sum.appendChild(box);
+    }
+  }
+  if (!changed("sa", [saKey(), tick()])) return;
+  renderSaWall(phones);
+  refreshSaFrames();
+}
+
+function renderSaWall(phones) {
+  const wall = $("saWall");
+  if (!wall) return;
+  wall.replaceChildren();
+  if (!phones.length) {
+    wall.appendChild(emptyState("phone", "No phones connected yet."));
+    return;
+  }
+  const sorted = [...phones].sort((a, b) => (b.liveView - a.liveView) || (b.online - a.online) || (b.lastSeen - a.lastSeen));
+  for (const d of sorted) {
+    const tile = el("div", "sa-tile" + (d.online ? "" : " off"));
+    const screen = el("div", "sa-screen");
+    if (d.liveView) {
+      const img = el("img");
+      img.dataset.devid = d.id;
+      img.alt = "Live screen";
+      screen.appendChild(img);
+      screen.appendChild(el("span", "sa-live", "LIVE"));
+      if (!d.lastFrameAt) screen.appendChild(el("div", "sa-wait", "Waiting for the phone to allow screen sharing…"));
+    } else {
+      screen.appendChild(icon("phone"));
+    }
+    const info = el("div", "sa-info");
+    info.append(el("div", "sa-name", d.name));
+    const sub = el("div", "tiny");
+    sub.append(statusBadge(d));
+    if (d.user) sub.append(document.createTextNode(" · " + d.user));
+    info.appendChild(sub);
+    const actions = el("div", "sa-actions");
+    actions.append(
+      d.liveView
+        ? button("Stop", "danger small", "eye", () => setLiveView(d, false))
+        : button("Watch", "primary small", "eye", () => setLiveView(d, true)),
+      button("Open", "ghost small", "devices", () => { location.hash = "#/devices/" + encodeURIComponent(d.id) + "/liveview"; })
+    );
+    tile.append(screen, info, actions);
+    wall.appendChild(tile);
+  }
+}
+
+function refreshSaFrames() {
+  const wall = $("saWall");
+  if (!wall) return;
+  for (const img of wall.querySelectorAll("img[data-devid]")) {
+    const id = img.dataset.devid;
+    const d = overview.devices.find((x) => x.id === id);
+    if (d && d.liveView) img.src = "/api/admin/screen-frame?deviceId=" + encodeURIComponent(id) + "&t=" + Date.now();
+  }
+}
+
+async function setLiveViewMany(on) {
+  const phones = overview.devices.filter((d) => !isPc(d) && (on ? d.online : d.liveView));
+  if (!phones.length) { toast(on ? "No online phones to watch." : "No live screens to stop."); return; }
+  await api("/api/admin/live-view", { deviceIds: phones.map((d) => d.id), on });
+  await refresh();
+  update();
+}
 
 function mountDashboard(content) {
   setTitle("Dashboard");
