@@ -15,7 +15,7 @@ services:
     envVars:
       # The admin login name. Not a secret; change it here and redeploy to rename the account.
       - key: CURBOX_ADMIN_USER
-        value: superadmin
+        value: admin
       # The admin password, 8 or more characters. Secret — set it in the Render dashboard,
       # never in this file. On every deploy it becomes the live admin password.
       - key: CURBOX_ADMIN_PASSWORD
