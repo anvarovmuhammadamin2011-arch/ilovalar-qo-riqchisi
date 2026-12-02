@@ -2078,6 +2078,25 @@ public class CurboxAdmin {
         }
     }
 
+    /** Call with LOCK held. The person shown for a device: the admin set full name, else the device name. */
+    static String personName(Map<String, Object> device) {
+        String full = str(device, "fullName");
+        return full.isEmpty() ? str(device, "name") : full;
+    }
+
+    /** Call with LOCK held. Comma joined names of every group this device is in, or "". */
+    static String groupNamesFor(Map<String, Object> device) {
+        String id = str(device, "id");
+        StringBuilder sb = new StringBuilder();
+        for (Map<String, Object> group : groups) {
+            if (strings(group.get("deviceIds")).contains(id)) {
+                if (sb.length() > 0) sb.append(", ");
+                sb.append(str(group, "name"));
+            }
+        }
+        return sb.toString();
+    }
+
     /**
      * Runs every minute: devices offline for over 10 minutes and devices that reached
      * today's limit. Each is told once: offline until the device is back, the limit once a day.
@@ -2091,7 +2110,11 @@ public class CurboxAdmin {
                 long lastSeen = num(device, "lastSeen");
                 if (lastSeen > 0 && now - lastSeen > OFFLINE_ALERT_MS && !Boolean.TRUE.equals(device.get("offlineAlerted"))) {
                     device.put("offlineAlerted", true);
-                    notifyAdmin("offline", str(device, "name") + " has been offline for over 10 minutes.", device);
+                    String who = personName(device);
+                    String grp = groupNamesFor(device);
+                    String msg = (grp.isEmpty() ? who : who + " (" + grp + ")")
+                        + " has been offline for over 10 minutes.";
+                    notifyAdmin("offline", msg, device);
                 }
                 long limit = num(effective(device), "dailyLimitMinutes");
                 if (limit > 0 && !today.equals(device.get("limitAlertedOn"))) {
