@@ -84,6 +84,7 @@ public class CurboxAdmin {
     static final String DEFAULT_ADMIN_PASSWORD = "admin123";
     static final String DEFAULT_USER = "anvarov";
     static final String DEFAULT_USER_PASSWORD = "anvarov";
+    static final String DEFAULT_RELEASE_CODE = "123456";
 
     static final String APP_NAME = "Curbox for PC";
 
@@ -116,6 +117,7 @@ public class CurboxAdmin {
     // PBKDF2 hash of the six digit code that lets a device leave management; "" when unset.
     static String releaseCodeHash = "";
     static long releaseCodeSetAt = 0;
+    static boolean releaseCodeCleared = false;
     // Wrong release codes lock a device out longer than wrong passwords.
     static final long RELEASE_LOCKOUT_MS = envInt("CURBOX_RELEASE_LOCKOUT_SEC", 900) * 1000L;
     // Devices the admin removed, kept until they sync once and learn they are released.
@@ -1689,6 +1691,7 @@ public class CurboxAdmin {
         synchronized (LOCK) {
             releaseCodeHash = hashed;
             releaseCodeSetAt = clear ? 0 : System.currentTimeMillis();
+            releaseCodeCleared = clear;
             save();
         }
         logActivity(actor(), clear ? "release_code_clear" : "release_code_set", "", "ok", null);
@@ -3270,6 +3273,7 @@ public class CurboxAdmin {
         policyVersion = 1;
         releaseCodeHash = "";
         releaseCodeSetAt = 0;
+        releaseCodeCleared = false;
         boolean hasUserList = false;
         if (Files.exists(DATA)) {
             try {
@@ -3300,6 +3304,7 @@ public class CurboxAdmin {
                     policyVersion = Math.max(1, num(map, "policyVersion"));
                     releaseCodeHash = str(map, "releaseCodeHash");
                     releaseCodeSetAt = num(map, "releaseCodeSetAt");
+                    releaseCodeCleared = Boolean.TRUE.equals(map.get("releaseCodeCleared"));
                     groups.addAll(mapsOf(map.get("groups")));
                     profiles.addAll(mapsOf(map.get("profiles")));
                     approveNewDevices = Boolean.TRUE.equals(map.get("approveNewDevices"));
@@ -3326,6 +3331,11 @@ public class CurboxAdmin {
         }
         // Phones linked before accounts existed have no user; they must log in again.
         if (devices.removeIf(d -> str(d, "user").isEmpty())) seeded = true;
+        if (releaseCodeHash.isEmpty() && !releaseCodeCleared) {
+            releaseCodeHash = hashPassword(DEFAULT_RELEASE_CODE);
+            releaseCodeSetAt = System.currentTimeMillis();
+            seeded = true;
+        }
         // Internet deployments manage the admin login through env vars, so these stay the
         // single source of truth even for an account already on the disk (Render restart
         // applies a changed CURBOX_ADMIN_USER / CURBOX_ADMIN_PASSWORD to the live account).
@@ -3381,6 +3391,7 @@ public class CurboxAdmin {
         root.put("policyVersion", policyVersion);
         root.put("releaseCodeHash", releaseCodeHash);
         root.put("releaseCodeSetAt", releaseCodeSetAt);
+        root.put("releaseCodeCleared", releaseCodeCleared);
         root.put("groups", groups);
         root.put("profiles", profiles);
         root.put("approveNewDevices", approveNewDevices);
