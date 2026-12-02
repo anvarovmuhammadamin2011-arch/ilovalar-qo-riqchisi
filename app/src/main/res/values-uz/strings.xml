@@ -240,7 +240,7 @@
     <string name="admin_block_site_title">Sayt cheklangan</string>
     <string name="admin_block_limit_title">Kunlik limit tugadi</string>
     <string name="admin_block_schedule_title">Hozir mavjud emas</string>
-    <string name="admin_block_app_message">Bu ilovaga kirish mumkin emas — admin bloklagan.</string>
+    <string name="admin_block_app_message">Bu ilovani ochma. Admin bloklagan.</string>
     <string name="admin_block_site_message">Bu saytga kirish mumkin emas — admin bloklagan.</string>
     <string name="admin_block_scold_2">Yana kirdingmi? Bu hali ham yopiq. Yop va foydali ish bilan shugʻullan.</string>
     <string name="admin_block_scold_3">Uchinchi marta! Telefonni qoʻy, kitob oʻqi.</string>

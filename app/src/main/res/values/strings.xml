@@ -1395,7 +1395,7 @@
     <string name="admin_block_site_title">Website restricted</string>
     <string name="admin_block_limit_title">Daily limit reached</string>
     <string name="admin_block_schedule_title">Not available right now</string>
-    <string name="admin_block_app_message">You can’t open this app — your admin has blocked it.</string>
+    <string name="admin_block_app_message">Do not open this app. Your admin has blocked it.</string>
     <string name="admin_block_site_message">You can’t open this website — your admin has blocked it.</string>
     <string name="admin_block_scold_2">Again? It is still blocked. Close it and do something useful.</string>
     <string name="admin_block_scold_3">Third try! Put the phone down and open a book.</string>
