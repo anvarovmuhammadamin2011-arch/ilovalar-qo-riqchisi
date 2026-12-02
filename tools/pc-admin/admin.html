@@ -353,7 +353,7 @@
       <img src="/logo.png" alt="">
       <div class="brand-text">
         <span class="brand-title">Curbox for PC</span>
-        <span class="super-badge">Super admin</span>
+        <span class="super-badge">Admin</span>
       </div>
     </div>
     <nav id="nav"></nav>
@@ -463,7 +463,7 @@ const UZ = {
   "Live view": "Jonli ekran", "Start live view": "Jonli ekranni yoqish", "Stop live view": "Jonli ekranni to‘xtatish",
   "Off": "O‘chiq", "Live view is available for phones only.": "Jonli ekran faqat telefonlar uchun.",
   "Waiting for the phone to allow screen sharing…": "Telefon ekran uzatishga ruxsat berishini kutmoqda…",
-  "Super admin": "Super admin",
+  "Live screens": "Jonli ekranlar", "Admin": "Admin",
   "Every connected phone in one place. Watch any screen live.": "Barcha ulangan telefonlar bir joyda. Istalgan ekranni jonli ko‘ring.",
   "Live now": "Hozir jonli", "Watch all online": "Barcha onlaynni ko‘rish", "Stop all": "Hammasini to‘xtatish",
   "No phones connected yet.": "Hali birorta telefon ulanmagan.",
@@ -1069,7 +1069,7 @@ $("loginUser").onkeydown = (e) => { if (e.key === "Enter") $("loginPass").focus(
 // ---------------------------------------------------------------- shell
 const PAGES = [
   { id: "dashboard", label: "Dashboard", icon: "dashboard" },
-  { id: "superadmin", label: "Super admin", icon: "shield" },
+  { id: "live", label: "Live screens", icon: "eye" },
   { id: "devices", label: "Devices", icon: "devices" },
   { id: "websites", label: "Websites", icon: "globe" },
   { id: "groups", label: "Groups", icon: "users" },
@@ -1164,14 +1164,14 @@ function mount() {
   content.replaceChildren();
   memo = {};
   if (route.page === "devices" && route.id) mountDevice(content);
-  else ({ dashboard: mountDashboard, superadmin: mountSuperAdmin, devices: mountDevices, users: mountUsers, activity: mountActivity, reports: mountReports, screentime: mountScreenTime, schedules: mountSchedules, groups: mountGroups, profiles: mountProfiles, websites: mountWebsites, settings: mountSettings })[route.page](content);
+  else ({ dashboard: mountDashboard, live: mountSuperAdmin, devices: mountDevices, users: mountUsers, activity: mountActivity, reports: mountReports, screentime: mountScreenTime, schedules: mountSchedules, groups: mountGroups, profiles: mountProfiles, websites: mountWebsites, settings: mountSettings })[route.page](content);
   update();
 }
 
 function update() {
   if (!overview || $("app").classList.contains("hidden")) return;
   if (route.page === "devices" && route.id) updateDevice();
-  else ({ dashboard: updateDashboard, superadmin: updateSuperAdmin, devices: updateDevices, users: updateUsers, activity: updateActivity, reports: updateReports, screentime: updateScreenTime, schedules: updateSchedules, groups: updateGroups, profiles: updateProfiles, websites: updateWebsites, settings: updateSettings })[route.page]();
+  else ({ dashboard: updateDashboard, live: updateSuperAdmin, devices: updateDevices, users: updateUsers, activity: updateActivity, reports: updateReports, screentime: updateScreenTime, schedules: updateSchedules, groups: updateGroups, profiles: updateProfiles, websites: updateWebsites, settings: updateSettings })[route.page]();
 }
 
 function setTitle(text) {
@@ -1289,8 +1289,8 @@ const STAT_DEFS = [
 let saTimer = 0;
 
 function mountSuperAdmin(content) {
-  setTitle("Super admin");
-  const head = card("Super admin", "shield", "Every connected phone in one place. Watch any screen live.");
+  setTitle("Live screens");
+  const head = card("Live screens", "eye", "Every connected phone in one place. Watch any screen live.");
   const bar = el("div", "head");
   const sum = el("div", "sa-sum");
   sum.id = "saSum";
@@ -1306,7 +1306,7 @@ function mountSuperAdmin(content) {
   content.append(head, wall);
   if (saTimer) clearInterval(saTimer);
   saTimer = setInterval(() => {
-    if (route.page !== "superadmin") { clearInterval(saTimer); saTimer = 0; return; }
+    if (route.page !== "live") { clearInterval(saTimer); saTimer = 0; return; }
     refreshSaFrames();
   }, 1500);
 }
