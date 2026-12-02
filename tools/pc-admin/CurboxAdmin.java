@@ -1695,10 +1695,9 @@ public class CurboxAdmin {
         sendJson(ex, 200, ok());
     }
 
-    /** 111111, 123456 and 987654 style codes are too easy to guess. */
+    /** Only a single repeated digit (000000, 111111...) is blocked as too weak. */
     static boolean isWeakCode(String code) {
-        boolean same = code.chars().allMatch(c -> c == code.charAt(0));
-        return same || "0123456789".contains(code) || "9876543210".contains(code);
+        return code.chars().allMatch(c -> c == code.charAt(0));
     }
 
     // ------------------------------------------------------- device release
