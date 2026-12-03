@@ -32,7 +32,7 @@ final class PcHelper {
 
     static final long SAMPLE_MS = 5_000L;
     static final long IDLE_MS = 120_000L;
-    static final long POLL_MS = 5_000L;
+    static final long POLL_MS = 3_000L;
     static final long SEND_MS = 60_000L;
 
     private static final Object LOCK = new Object();
@@ -98,9 +98,11 @@ final class PcHelper {
         }
     }
 
-    /** Tells the agent this user's helper is alive. Later versions also get messages here. */
+    /** Tells the agent this user's helper is alive, and shows what the agent has for this user. */
     static void poll() throws IOException {
-        call("GET", "/helper/poll?user=" + URLEncoder.encode(user, "UTF-8"), null);
+        Reply r = call("GET", "/helper/poll?user=" + URLEncoder.encode(user, "UTF-8"), null, null);
+        Map<String, Object> answer = r.code == 200 ? PcUser.parseObject(r.text()) : null;
+        if (answer != null) PcHelperUi.update(answer);
     }
 
     /** Sends the use counted since the last accepted report; kept for the next try when the agent is away. */
@@ -115,7 +117,7 @@ final class PcHelper {
             body.put("seq", ++seq);
             body.put("days", days);
         }
-        int code = call("POST", "/helper/usage", CurboxAdmin.Json.write(body));
+        int code = call("POST", "/helper/usage", CurboxAdmin.Json.write(body).getBytes(StandardCharsets.UTF_8), "application/json").code;
         if (code != 200) return;
         synchronized (LOCK) {
             // Subtract what was sent; anything counted meanwhile stays for the next report.
@@ -142,29 +144,49 @@ final class PcHelper {
         }
     }
 
-    static int call(String method, String path, String json) throws IOException {
-        String key = helperKey();
-        if (key.isEmpty()) return 0;
-        HttpURLConnection c = (HttpURLConnection) new URL("http://127.0.0.1:" + PcUser.AGENT_PORT + path).openConnection();
-        c.setConnectTimeout(3000);
-        c.setReadTimeout(5000);
-        c.setRequestMethod(method);
-        c.setRequestProperty("X-Helper-Key", key);
-        if (json != null) {
-            c.setDoOutput(true);
-            c.setRequestProperty("Content-Type", "application/json");
-            try (OutputStream out = c.getOutputStream()) {
-                out.write(json.getBytes(StandardCharsets.UTF_8));
-            }
+    /** An answer from the agent; code 0 when it could not be reached. */
+    static final class Reply {
+        final int code;
+        final byte[] body;
+
+        Reply(int code, byte[] body) {
+            this.code = code;
+            this.body = body;
         }
+
+        String text() {
+            return new String(body, StandardCharsets.UTF_8);
+        }
+    }
+
+    static Reply call(String method, String path, byte[] body, String type) {
+        String key = helperKey();
+        if (key.isEmpty()) return new Reply(0, new byte[0]);
         try {
-            int code = c.getResponseCode();
-            try (InputStream in = code < 400 ? c.getInputStream() : c.getErrorStream()) {
-                if (in != null) in.readAllBytes();
+            HttpURLConnection c = (HttpURLConnection) new URL("http://127.0.0.1:" + PcUser.AGENT_PORT + path).openConnection();
+            try {
+                c.setConnectTimeout(3000);
+                c.setReadTimeout(15000);
+                c.setRequestMethod(method);
+                c.setRequestProperty("X-Helper-Key", key);
+                if (body != null) {
+                    c.setDoOutput(true);
+                    c.setRequestProperty("Content-Type", type);
+                    try (OutputStream out = c.getOutputStream()) {
+                        out.write(body);
+                    }
+                }
+                int code = c.getResponseCode();
+                byte[] bytes = new byte[0];
+                try (InputStream in = code < 400 ? c.getInputStream() : c.getErrorStream()) {
+                    if (in != null) bytes = in.readNBytes(3_000_000);
+                }
+                return new Reply(code, bytes);
+            } finally {
+                c.disconnect();
             }
-            return code;
-        } finally {
-            c.disconnect();
+        } catch (IOException e) {
+            return new Reply(0, new byte[0]);
         }
     }
 }

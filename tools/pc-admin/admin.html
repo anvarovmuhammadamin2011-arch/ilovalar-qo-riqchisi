@@ -827,6 +827,10 @@ const UZ = {
   "Needs usage from this computer. It starts after someone signs in.": "Bu kompyuterdan foydalanish ma’lumoti kerak. U kimdir kompyuterga kirgandan keyin boshlanadi.",
   "Add a computer": "Kompyuter qo‘shish", "Windows installer": "Windows o‘rnatuvchisi", "Linux package (.deb)": "Linux paketi (.deb)",
   "Download page": "Yuklab olish sahifasi",
+  "Every program may run. Block programs one by one in Programs.": "Hamma dasturlar ishlaydi. Dasturlarni Dasturlar bo‘limida bittalab bloklang.",
+  "Programs started from user folders, downloads or USB drives are stopped until you approve them. Programs in Windows and Program Files always run.": "Foydalanuvchi papkalari, yuklab olinganlar yoki fleshkadan ishga tushgan dasturlar siz ruxsat berguningizcha to‘xtatiladi. Windows va Program Files ichidagi dasturlar doim ishlaydi.",
+  "This computer needs a newer MBSI to ask before new programs run.": "Yangi dasturlar uchun ruxsat so‘rashga bu kompyuterda MBSI ning yangi versiyasi kerak.",
+  "Installing is open on this computer for": "Bu kompyuterda o‘rnatish ochiq:",
   "Live view and time per program need the Xorg desktop, not Wayland.": "Jonli ekran va dastur bo‘yicha vaqt uchun Wayland emas, Xorg ish stoli kerak.",
   "See the computer screen, refreshed every 1-2 seconds. The computer shows a notice while it is being viewed.": "Kompyuter ekranini ko‘ring, har 1-2 soniyada yangilanadi. Ko‘rilayotganda kompyuterda ogohlantirish chiqadi.", "Linux program, like steam": "Linux dasturi, masalan steam",
   "Windows: run the installer as an administrator, then type the address and a login.": "Windows: o‘rnatuvchini administrator sifatida ishga tushiring, so‘ng manzil va loginni kiriting.",
@@ -3881,7 +3885,9 @@ function updateDevOverview(d) {
   }
 
   const seg = el("div", "seg");
-  for (const [value, text] of [["allow", "Allow new apps"], ["ask", "Ask admin"], ["block", "Block new apps"]]) {
+  // Computers stop new programs from user folders until you approve them; there is no separate block.
+  const policies = isPc(d) ? [["allow", "Allow new apps"], ["ask", "Ask admin"]] : [["allow", "Allow new apps"], ["ask", "Ask admin"], ["block", "Block new apps"]];
+  for (const [value, text] of policies) {
     const b = button(text, value === d.newAppPolicy ? "on" : "", null, async () => {
       if (value === d.newAppPolicy) return;
       const { status } = await api("/api/admin/device/settings", { deviceId: d.id, newAppPolicy: value });
@@ -3892,10 +3898,15 @@ function updateDevOverview(d) {
     b.setAttribute("aria-pressed", String(value === d.newAppPolicy));
     seg.appendChild(b);
   }
-  const note = d.newAppPolicy === "ask"
+  const note = isPc(d) ? (d.newAppPolicy === "allow"
+    ? "Every program may run. Block programs one by one in Programs."
+    : can(d, "installRequest")
+      ? "Programs started from user folders, downloads or USB drives are stopped until you approve them. Programs in Windows and Program Files always run."
+      : "This computer needs a newer MBSI to ask before new programs run.")
+    : d.newAppPolicy === "ask"
     ? "New apps wait for your approval. The phone stops at Install and asks you; an app that gets on anyway stays blocked until you approve it."
     : "New apps are tagged New for one day and written to the activity log.";
-  const extra = d.installAllowLeftMs > 0 ? [el("p", "small", tr("Installing is open on this phone for") + " " + Math.ceil(d.installAllowLeftMs / 60000) + " min")] : [];
+  const extra = d.installAllowLeftMs > 0 ? [el("p", "small", tr(isPc(d) ? "Installing is open on this computer for" : "Installing is open on this phone for") + " " + Math.ceil(d.installAllowLeftMs / 60000) + " min")] : [];
   $("devNewApps").replaceChildren(seg, el("p", "small muted", note), ...extra);
 }
 

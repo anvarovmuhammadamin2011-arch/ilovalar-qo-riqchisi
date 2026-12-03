@@ -36,6 +36,12 @@ interface PcOs {
     /** A blocked program name from the admin as the key running programs are matched by. */
     String blockKey(String app);
 
+    /**
+     * True for a program in a folder only admins can change (the system, Program Files):
+     * installed by an admin, so it never waits for the admin's approval as a new program.
+     */
+    boolean adminInstalled(String path);
+
     /** The key of a running program, or null when it cannot be read. */
     String processKey(ProcessHandle process);
 

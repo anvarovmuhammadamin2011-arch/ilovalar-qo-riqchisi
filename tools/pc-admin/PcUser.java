@@ -781,6 +781,7 @@ final class PcUser {
             Map<String, Object> out = CurboxAdmin.ok();
             out.put("linked", readLinkSnapshot() != null);
             out.put("state", syncState);
+            PcFeatures.addToPoll(out, user);
             CurboxAdmin.sendJson(ex, 200, out);
             return;
         }
@@ -800,6 +801,7 @@ final class PcUser {
             CurboxAdmin.sendJson(ex, 200, CurboxAdmin.ok());
             return;
         }
+        if (PcFeatures.handle(ex, method, path)) return;
         CurboxAdmin.sendJson(ex, 404, CurboxAdmin.error("not_found"));
     }
 
@@ -939,6 +941,7 @@ final class PcUser {
             }
             Files.deleteIfExists(linkFile());
             markManaged(false);
+            PcFeatures.unlinked();
             applyRules();
             syncState = "removed";
             System.out.println("Released with the admin's code; blocks lifted.");
@@ -1060,6 +1063,7 @@ final class PcUser {
             body.put("protection", protection);
         }
         if (failedSyncs > 0) body.put("failedSyncs", failedSyncs);
+        Set<String> sentSeen = PcFeatures.addToSync(body);
         boolean sendUsage = now - lastUsageMs >= USAGE_SEND_MS;
         if (sendUsage) {
             List<Object> usage = collectUsage();
@@ -1083,6 +1087,7 @@ final class PcUser {
             }
             Files.deleteIfExists(linkFile());
             markManaged(false);
+            PcFeatures.unlinked();
             applyRules();
             syncState = "removed";
             System.out.println("Removed by the admin; blocks lifted.");
@@ -1098,6 +1103,7 @@ final class PcUser {
         // Not approved yet: the server sends no rules, and the page says why.
         boolean pending = Boolean.TRUE.equals(parsed.get("pending"));
         if (sendUsage) lastUsageMs = now;
+        PcFeatures.readSync(parsed, sentSeen);
 
         List<String> apps = stringList(parsed.get("blockedApps"));
         List<String> sites = stringList(parsed.get("blockedSites"));
@@ -1233,17 +1239,18 @@ final class PcUser {
         return 0L;
     }
 
-    /** Closes running blocked programs. Runs every two seconds. */
+    /** Closes running blocked programs, and new ones that wait for the admin. Runs every two seconds. */
     static void enforce() {
         Set<String> blocked = blockedExes;
-        if (blocked.isEmpty()) return;
+        if (blocked.isEmpty() && !PcFeatures.installApproval) return;
         long self = ProcessHandle.current().pid();
         long now = System.currentTimeMillis();
         ProcessHandle.allProcesses().forEach(process -> {
             try {
                 if (process.pid() == self) return;
                 String exe = os().processKey(process);
-                if (exe == null || !blocked.contains(exe) || os().essential().contains(exe)) return;
+                if (exe == null || os().essential().contains(exe)) return;
+                if (!blocked.contains(exe) && !PcFeatures.shouldHold(process, exe, now)) return;
                 if (DRY_RUN) {
                     Long previous = lastClosed.put(exe, now);
                     if (previous == null || now - previous > 30_000L) System.out.println("Dry run: would close " + exe);

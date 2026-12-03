@@ -118,6 +118,25 @@ final class PcWindows implements PcOs {
         return exe.endsWith(".exe") ? exe : exe + ".exe";
     }
 
+    /** Folders standard users cannot write to, lower case with a trailing backslash. */
+    private static List<String> adminFolders;
+
+    @Override
+    public boolean adminInstalled(String path) {
+        if (adminFolders == null) {
+            List<String> folders = new ArrayList<>();
+            for (String env : new String[] {"SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"}) {
+                String v = System.getenv(env);
+                if (v != null && !v.trim().isEmpty()) folders.add(v.trim().toLowerCase(Locale.ROOT).replaceAll("\\\\+$", "") + "\\");
+            }
+            if (folders.isEmpty()) folders.add("c:\\windows\\");
+            adminFolders = folders;
+        }
+        String p = path.toLowerCase(Locale.ROOT).replace('/', '\\');
+        for (String folder : adminFolders) if (p.startsWith(folder)) return true;
+        return false;
+    }
+
     @Override
     public String processKey(ProcessHandle process) {
         Optional<String> command = process.info().command();

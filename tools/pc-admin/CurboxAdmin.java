@@ -1050,8 +1050,11 @@ public class CurboxAdmin {
             out.put("focusLeftMs", Math.max(0L, focusLeft));
             out.put("liveView", Boolean.TRUE.equals(device.get("liveView")));
             // "Ask admin": installs wait for the admin. Time left of an approved install, like focus.
-            out.put("installApproval", "ask".equals(newAppPolicyOf(device)));
+            // A computer has no separate block for new programs: anything but allow asks.
+            out.put("installApproval", isPc(str(device, "platform")) ? !"allow".equals(newAppPolicyOf(device)) : "ask".equals(newAppPolicyOf(device)));
             out.put("installAllowLeftMs", Math.max(0L, num(device, "installAllowUntil") - System.currentTimeMillis()));
+            // Programs the admin approved on a computer that asks before new programs run.
+            if (isPc(str(device, "platform"))) out.put("allowedPrograms", strings(device.get("allowedPrograms")));
             sendJson(ex, 200, out);
         }
     }
@@ -2028,7 +2031,9 @@ public class CurboxAdmin {
     /** allow, block or ask. A device the admin never set asks: new installs wait for the admin. */
     static String newAppPolicyOf(Map<String, Object> device) {
         String p = str(device, "newAppPolicy");
-        return p.equals("allow") || p.equals("block") ? p : "ask";
+        if (p.equals("allow") || p.equals("block") || p.equals("ask")) return p;
+        // Not chosen yet: phones ask the admin; computers let programs run until the admin turns asking on.
+        return isPc(str(device, "platform")) ? "allow" : "ask";
     }
 
     /**
@@ -2146,8 +2151,17 @@ public class CurboxAdmin {
                     List<String> blocked = strings(device.get("blockedApps"));
                     if (blocked.remove(pkg)) device.put("blockedApps", blocked);
                 }
-                // A computer asks for a program it found; its installer may need the window too.
+                // A computer asks for a program it stopped: it may run from now on, and its
+                // installer may need the window to put the program in place.
                 if (pkg.isEmpty() || isPc(str(device, "platform"))) device.put("installAllowUntil", now + INSTALL_WINDOW_MS);
+                if (!pkg.isEmpty() && isPc(str(device, "platform"))) {
+                    List<String> allowed = strings(device.get("allowedPrograms"));
+                    if (!allowed.contains(pkg)) {
+                        allowed.add(pkg);
+                        while (allowed.size() > 300) allowed.remove(0);
+                        device.put("allowedPrograms", allowed);
+                    }
+                }
             }
             // Requests for the same app are answered together.
             for (Map<String, Object> r : mapsOf(device.get("installRequests"))) {
