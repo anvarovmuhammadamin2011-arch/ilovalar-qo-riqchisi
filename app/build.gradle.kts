@@ -1,4 +1,5 @@
 import java.util.Locale
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
@@ -38,6 +39,16 @@ androidComponents {
             CopyFastlaneChangelogsTask::assetsDir
         )
     }
+}
+
+// Release signing. The key and its password stay outside this public repo: local.properties
+// (not in git) names a keystore.properties file with storeFile, storePassword, keyAlias and
+// keyPassword. Without it, release builds come out unsigned.
+val releaseSigning: Properties? = run {
+    val local = Properties()
+    rootProject.file("local.properties").takeIf { it.exists() }?.reader()?.use { local.load(it) }
+    val path = local.getProperty("mbsi.signing") ?: System.getenv("MBSI_SIGNING")
+    path?.let { file(it) }?.takeIf { it.exists() }?.let { f -> Properties().apply { f.reader().use { load(it) } } }
 }
 
 android {
@@ -123,8 +134,20 @@ android {
         }
     }
 
+    signingConfigs {
+        if (releaseSigning != null) {
+            create("mbsiRelease") {
+                storeFile = file(releaseSigning.getProperty("storeFile"))
+                storePassword = releaseSigning.getProperty("storePassword")
+                keyAlias = releaseSigning.getProperty("keyAlias")
+                keyPassword = releaseSigning.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfigs.findByName("mbsiRelease")?.let { signingConfig = it }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
