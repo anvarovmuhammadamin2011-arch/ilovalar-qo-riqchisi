@@ -46,6 +46,14 @@ class UserProfileFragment : Fragment() {
                 .show()
         }
         binding.rowSignOut.setOnClickListener { confirmSignOut() }
+        // Removing MBSI needs the admin's six digit code; after it Android asks to uninstall.
+        binding.rowUninstall.setOnClickListener {
+            startActivity(
+                Intent(requireContext(), neth.iecal.curbox.ui.activity.WarningActivity::class.java)
+                    .putExtra("mode", neth.iecal.curbox.Constants.WARNING_SCREEN_MODE_ADMIN_BLOCK)
+                    .putExtra("admin_kind", "uninstall")
+            )
+        }
         // The Protection screen is declared only where the admin link exists.
         if (BuildConfig.SUPPORTS_ADMIN_LINK) {
             binding.rowProtection.setOnClickListener {

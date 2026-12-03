@@ -1504,4 +1504,13 @@
     <string name="protection_grant_all_yes">Allow</string>
     <string name="protection_grant_all_done">Everything is on. Your admin can manage this phone.</string>
     <string name="protection_grant_all_partly">Some permissions are still off. Tap Give permission to manage to try again.</string>
+    <string name="user_profile_uninstall">Uninstall MBSI</string>
+    <string name="user_profile_uninstall_short">Needs the six digit code</string>
+    <string name="admin_install_title">Ask the admin first</string>
+    <string name="admin_install_message">New apps need the admin’s yes. You asked for: %1$s</string>
+    <string name="admin_install_unknown_app">a new app</string>
+    <string name="admin_install_sending">Sending the request to the admin…</string>
+    <string name="admin_install_sent">Request sent. When the admin says yes, a message comes and you can install it within 30 minutes.</string>
+    <string name="admin_install_too_many">You already have many requests waiting. Wait for the admin’s answer.</string>
+    <string name="admin_install_send_again">Send again</string>
 </resources>

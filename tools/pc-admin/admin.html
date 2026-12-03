@@ -595,6 +595,8 @@ window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", fun
   .lbar.mid > span { background: #D9A400; }
   .lbar.bad > span { background: var(--err); }
   .lacts { margin-top: auto; }
+  .installreq { margin-bottom: 16px; }
+  .reqhead { margin: 14px 0 4px; text-transform: uppercase; letter-spacing: .04em; }
   .lreq { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--warn-soft); margin-top: 8px; }
   #limitRequests:not(:empty) { margin-bottom: 18px; }
   /* Schedules: kinds, drag and the now / next line */
@@ -844,6 +846,20 @@ const UZ = {
   "Approved. The phone gets it within 10 seconds.": "Tasdiqlandi. Telefon 10 soniyada oladi.",
   "Request denied.": "So‘rov rad etildi.",
   "Asking for more time": "Qo‘shimcha vaqt so‘rashmoqda",
+  "Install requests": "O‘rnatish so‘rovlari", "Ask admin": "Admindan so‘rash",
+  "A child wants to install an app": "Bola ilova o‘rnatmoqchi",
+  "Stopped at Install. Approve to let the phone install it in the next 30 minutes.": "O‘rnatish to‘xtatildi. Tasdiqlasangiz, telefon 30 daqiqa ichida o‘rnata oladi.",
+  "Already on the phone and blocked. Approve to unblock it.": "Telefonda bor va bloklangan. Tasdiqlasangiz, ochiladi.",
+  "Answered lately": "Yaqinda javob berilgan", "Approved": "Tasdiqlangan", "Denied": "Rad etilgan",
+  "wants to install:": "o‘rnatmoqchi:", "Unread": "O‘qilmagan",
+  "Approved. The phone can install it in the next 30 minutes.": "Tasdiqlandi. Telefon 30 daqiqa ichida o‘rnata oladi.",
+  "Approved. The app opens on the phone within 10 seconds.": "Tasdiqlandi. Ilova telefonda 10 soniyada ochiladi.",
+  "Admin approved. Install it within 30 minutes:": "Admin ruxsat berdi. 30 daqiqa ichida o‘rnating:",
+  "Admin approved. You can open it now:": "Admin ruxsat berdi. Endi ochishingiz mumkin:",
+  "Admin said no to installing:": "Admin o‘rnatishga ruxsat bermadi:",
+  "New apps wait for your approval. The phone stops at Install and asks you; an app that gets on anyway stays blocked until you approve it.": "Yangi ilovalar tasdig‘ingizni kutadi. Telefon O‘rnatish tugmasida to‘xtaydi va sizdan so‘raydi; baribir o‘rnatilgan ilova siz tasdiqlaguncha bloklanadi.",
+  "New apps will wait for your approval.": "Yangi ilovalar tasdig‘ingizni kutadi.",
+  "Installing is open on this phone for": "Bu telefonda o‘rnatish ochiq:",
   "asks for more time:": "qo‘shimcha vaqt so‘rayapti:",
   "A child asks for more time": "Bola qo‘shimcha vaqt so‘radi",
   "Set these limits for everyone?": "Bu limitlar hamma uchun o‘rnatilsinmi?",
@@ -1305,6 +1321,10 @@ const UZ_PATTERNS = [
   [/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) to (Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/, (m, a, b) => (UZ[a] || a) + "–" + (UZ[b] || b)],
   [/^Gave extra time: (.+)$/, "Qo‘shimcha vaqt berdi: $1"],
   [/^Asked for more time: (.+)$/, "Qo‘shimcha vaqt so‘radi: $1"],
+  [/^Asked to install: (.+)$/, "O‘rnatishni so‘radi: $1"],
+  [/^Approved installing: (.+)$/, "O‘rnatishni tasdiqladi: $1"],
+  [/^Said no to installing: (.+)$/, "O‘rnatishni rad etdi: $1"],
+  [/^(.+) wants to install (.+)\.$/, "$1 $2 ni o‘rnatmoqchi."],
   [/^Approved more time: (.+)$/, "Qo‘shimcha vaqtni tasdiqladi: $1"],
   [/^Said no to more time: (.+)$/, "Qo‘shimcha vaqtni rad etdi: $1"],
   [/^(\d+) min ago$/, "$1 daqiqa oldin"], [/^(\d+) h ago$/, "$1 soat oldin"],
@@ -2347,6 +2367,9 @@ function dashAlerts() {
   }
   const pending = overview.devices.filter((d) => d.pending);
   if (pending.length) out.push({ sev: "warn", icon: "devices", text: tr("Waiting for approval:") + " " + pending.length, sub: pending.map((d) => d.name).join(", "), hash: "#/devices" });
+  for (const { d, r } of pendingInstallRequests()) {
+    out.push({ sev: "warn", icon: "apps", text: devPerson(d) + " · " + tr("wants to install:") + " " + r.label, sub: timeAgo(r.at), hash: "#/alerts" });
+  }
   for (const d of pendingTimeRequests()) {
     out.push({ sev: "warn", icon: "clock", text: devPerson(d) + " · " + tr("asks for more time:") + " +" + d.timeRequest.minutes + " min", sub: timeAgo(d.timeRequest.at), hash: "#/screentime" });
   }
@@ -2915,7 +2938,7 @@ function mountAlerts(content) {
   const c = card("Alerts", "alert", "Security events from the last 7 days and the latest device notifications.");
   const bar = el("div", "toolbar");
   const seg = el("div", "seg");
-  for (const [value, text] of [["all", "All"], ["security", "Security"], ["devices", "Devices"], ["limits", "Limits"]]) {
+  for (const [value, text] of [["all", "All"], ["unread", "Unread"], ["apps", "Apps"], ["security", "Security"], ["devices", "Devices"], ["limits", "Limits"]]) {
     const b = button(text, value === alertView.kind ? "on" : "", null, () => {
       alertView.kind = value;
       for (const other of seg.children) other.classList.toggle("on", other === b);
@@ -2933,7 +2956,71 @@ function mountAlerts(content) {
   const list = el("div", "alertlist");
   list.id = "alertList";
   c.append(bar, list);
-  content.appendChild(c);
+  const req = el("div");
+  req.id = "installReqBox";
+  content.append(req, c);
+  // Opening Alerts reads them: the bell's number goes, this visit still shows what was new.
+  alertUnread = new Set(overview.notifications.filter((n) => !n.read).map((n) => n.id));
+  if (alertUnread.size) {
+    api("/api/admin/notifications/read", { all: true }).then(async () => { await refresh(); renderBell(); });
+  }
+}
+
+let alertUnread = new Set();
+
+function pendingInstallRequests() {
+  const out = [];
+  for (const d of overview.devices) {
+    for (const r of d.installRequests || []) if (r.status === "pending") out.push({ d, r });
+  }
+  return out.sort((a, b) => b.r.at - a.r.at);
+}
+
+async function answerInstallRequest(d, r, approve) {
+  const message = approve
+    ? tr(r.pkg ? "Admin approved. You can open it now:" : "Admin approved. Install it within 30 minutes:") + " " + r.label
+    : tr("Admin said no to installing:") + " " + r.label;
+  const { status } = await api("/api/admin/install-request", { deviceId: d.id, id: r.id, approve, message });
+  toast(status === 200
+    ? (approve ? (r.pkg ? "Approved. The app opens on the phone within 10 seconds." : "Approved. The phone can install it in the next 30 minutes.") : "Request denied.")
+    : "Could not save. Try again.");
+  await refresh();
+  memo.alerts = "";
+  update();
+}
+
+function renderInstallRequests(box) {
+  if (!box) return;
+  box.replaceChildren();
+  const pending = pendingInstallRequests();
+  const answered = [];
+  for (const d of overview.devices) {
+    for (const r of d.installRequests || []) if (r.status !== "pending") answered.push({ d, r });
+  }
+  answered.sort((a, b) => (b.r.answeredAt || 0) - (a.r.answeredAt || 0));
+  if (!pending.length && !answered.length) return;
+  const c = card("Install requests", "apps");
+  c.classList.add("installreq");
+  for (const { d, r } of pending) {
+    const row = el("div", "lreq");
+    const info = el("div", "grow");
+    info.append(el("div", "title", devPerson(d) + " · " + r.label),
+      el("div", "tiny muted", tr(r.kind === "installed" ? "Already on the phone and blocked. Approve to unblock it." : "Stopped at Install. Approve to let the phone install it in the next 30 minutes.") + " · " + timeAgo(r.at)));
+    row.append(info, button("Approve", "primary small", "check", () => answerInstallRequest(d, r, true)),
+      button("Deny", "ghost small", null, () => answerInstallRequest(d, r, false)));
+    c.appendChild(row);
+  }
+  if (answered.length) {
+    c.appendChild(el("div", "tiny muted reqhead", "Answered lately"));
+    for (const { d, r } of answered.slice(0, 5)) {
+      const row = el("div", "row");
+      const info = el("div", "grow");
+      info.append(el("div", "title", devPerson(d) + " · " + r.label), el("div", "tiny muted", timeAgo(r.answeredAt || r.at)));
+      row.append(info, el("span", "pill " + (r.status === "approved" ? "ok" : "muted"), r.status === "approved" ? "Approved" : "Denied"));
+      c.appendChild(row);
+    }
+  }
+  box.appendChild(c);
 }
 
 let alertLog = [];
@@ -2957,14 +3044,17 @@ async function updateAlerts() {
       text: (LOG_TEXT[e.action] || (() => e.action))(e), sub: [e.deviceName || who, logTime(e.t)].join(" · "), hash: e.device ? "#/devices/" + encodeURIComponent(e.device) : "" });
   }
   for (const n of overview.notifications) {
-    const kind = n.type === "limit_reached" || n.type === "time_request" ? "limits" : "devices";
+    const kind = n.type === "limit_reached" || n.type === "time_request" ? "limits" : n.type === "new_app" || n.type === "install_request" ? "apps" : "devices";
     const loud = n.type === "offline_day" || n.type === "network_off";
     items.push({ t: n.t, kind, sev: loud ? "high" : n.type === "offline" || n.type === "sync_failed" ? "warn" : "info", icon: NOTIFY_ICONS[n.type] || "bell",
-      text: n.text, sub: [tr(NOTIFY_LABELS[n.type] || ""), logTime(n.t)].filter(Boolean).join(" · "), unread: !n.read,
+      text: n.text, sub: [tr(NOTIFY_LABELS[n.type] || ""), logTime(n.t)].filter(Boolean).join(" · "), unread: !n.read || alertUnread.has(n.id),
       hash: n.type === "time_request" ? "#/screentime" : n.device ? "#/devices/" + encodeURIComponent(n.device) : "" });
   }
-  const shown = items.filter((i) => alertView.kind === "all" || i.kind === alertView.kind).sort((a, b) => b.t - a.t);
-  if (!changed("alerts", [shown, alertView.kind])) return;
+  const shown = items.filter((i) => alertView.kind === "all" || i.kind === alertView.kind || (alertView.kind === "unread" && i.unread))
+    .sort((a, b) => b.t - a.t);
+  const reqRows = overview.devices.map((d) => [d.id, d.fullName, d.name, d.installRequests]);
+  if (!changed("alerts", [shown, alertView.kind, reqRows, tick()])) return;
+  renderInstallRequests($("installReqBox"));
   box.replaceChildren();
   if (!shown.length) { box.appendChild(emptyState("check", "No alerts. All clear.")); return; }
   shown.slice(0, 200).forEach((a) => box.appendChild(alertRow(a)));
@@ -3739,18 +3829,22 @@ function updateDevOverview(d) {
   }
 
   const seg = el("div", "seg");
-  for (const [value, text] of [["allow", "Allow new apps"], ["block", "Block new apps"]]) {
+  for (const [value, text] of [["allow", "Allow new apps"], ["ask", "Ask admin"], ["block", "Block new apps"]]) {
     const b = button(text, value === d.newAppPolicy ? "on" : "", null, async () => {
       if (value === d.newAppPolicy) return;
       const { status } = await api("/api/admin/device/settings", { deviceId: d.id, newAppPolicy: value });
-      toast(status === 200 ? (value === "block" ? "New apps will be blocked." : "New apps will be allowed.") : "Could not save. Try again.");
+      toast(status === 200 ? (value === "block" ? "New apps will be blocked." : value === "ask" ? "New apps will wait for your approval." : "New apps will be allowed.") : "Could not save. Try again.");
       await refresh();
       update();
     });
     b.setAttribute("aria-pressed", String(value === d.newAppPolicy));
     seg.appendChild(b);
   }
-  $("devNewApps").replaceChildren(seg, el("p", "small muted", "New apps are tagged New for one day and written to the activity log."));
+  const note = d.newAppPolicy === "ask"
+    ? "New apps wait for your approval. The phone stops at Install and asks you; an app that gets on anyway stays blocked until you approve it."
+    : "New apps are tagged New for one day and written to the activity log.";
+  const extra = d.installAllowLeftMs > 0 ? [el("p", "small", tr("Installing is open on this phone for") + " " + Math.ceil(d.installAllowLeftMs / 60000) + " min")] : [];
+  $("devNewApps").replaceChildren(seg, el("p", "small muted", note), ...extra);
 }
 
 // Apps tab
@@ -4018,6 +4112,9 @@ const LOG_TEXT = {
   focus_set: (e) => e.target === "off" ? "Ended focus time" : "Started focus time: " + e.target,
   bonus_time: (e) => "Gave extra time: " + e.target,
   time_request: (e) => "Asked for more time: " + e.target,
+  install_request: (e) => "Asked to install: " + e.target,
+  install_approved: (e) => "Approved installing: " + e.target,
+  install_denied: (e) => "Said no to installing: " + e.target,
   time_approved: (e) => "Approved more time: " + e.target,
   time_denied: (e) => "Said no to more time: " + e.target,
   became_user: (e) => "Turned this computer into a user computer: " + e.target,
@@ -4049,7 +4146,7 @@ const LOG_ICON = {
   app_block: "ban", app_unblock: "check", site_add: "globe", site_remove: "globe", device_linked: "link",
   device_removed: "trash", device_released: "check", device_released_by_code: "shield", release_attempt: "shield",
   release_code_set: "shield", release_code_clear: "shield", new_app: "sparkle", new_app_policy: "sparkle",
-  device_pending: "devices", device_login: "key", device_renamed: "edit", message_sent: "bell", focus_set: "clock", bonus_time: "clock", time_request: "clock", time_approved: "check", time_denied: "clock", device_approved: "check", approval_setting: "shield", limit_set: "clock",
+  device_pending: "devices", device_login: "key", device_renamed: "edit", message_sent: "bell", focus_set: "clock", bonus_time: "clock", time_request: "clock", time_approved: "check", time_denied: "clock", install_request: "apps", install_approved: "check", install_denied: "apps", device_approved: "check", approval_setting: "shield", limit_set: "clock",
   schedule_add: "calendar", schedule_edit: "calendar", schedule_remove: "calendar", schedule_on: "calendar", schedule_off: "calendar",
   group_add: "users", group_edit: "users", group_remove: "users", profile_add: "shield", profile_edit: "shield", profile_remove: "shield",
   backup: "download", restore: "history", free_days: "calendar", global_site_add: "globe", global_site_remove: "globe"
@@ -5903,9 +6000,10 @@ const NOTIFY_LABELS = {
   new_app: "New app found",
   limit_reached: "Daily limit reached",
   sync_failed: "Device could not reach this computer",
-  time_request: "A child asks for more time"
+  time_request: "A child asks for more time",
+  install_request: "A child wants to install an app"
 };
-const NOTIFY_ICONS = { new_device: "devices", offline: "offline", offline_day: "offline", network_off: "offline", new_app: "sparkle", limit_reached: "clock", sync_failed: "link", time_request: "clock" };
+const NOTIFY_ICONS = { new_device: "devices", offline: "offline", offline_day: "offline", network_off: "offline", new_app: "sparkle", limit_reached: "clock", sync_failed: "link", time_request: "clock", install_request: "apps" };
 let bellOpen = false;
 
 function renderBell() {
@@ -5968,10 +6066,8 @@ function closeBell() {
 $("bellBtn").onclick = (e) => {
   e.stopPropagation();
   closeUserMenu();
-  if (bellOpen) { closeBell(); return; }
-  bellOpen = true;
-  memo.bell = "";
-  renderBellPanel();
+  closeBell();
+  if (location.hash === "#/alerts") { memo.alerts = ""; updateAlerts(); } else location.hash = "#/alerts";
 };
 document.addEventListener("click", (e) => {
   const panel = $("bellPanel");

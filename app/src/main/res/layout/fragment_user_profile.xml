@@ -132,6 +132,16 @@
                     app:rowIconInCircle="true"
                     app:rowSubtitle="@string/user_profile_sign_out_short"
                     app:rowTitle="@string/user_profile_sign_out" />
+
+                <neth.iecal.curbox.ui.components.AppRowView
+                    android:id="@+id/row_uninstall"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="?attr/selectableItemBackground"
+                    app:rowIcon="@drawable/baseline_delete_24"
+                    app:rowIconInCircle="true"
+                    app:rowSubtitle="@string/user_profile_uninstall_short"
+                    app:rowTitle="@string/user_profile_uninstall" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

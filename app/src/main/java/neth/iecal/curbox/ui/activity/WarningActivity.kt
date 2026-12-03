@@ -930,6 +930,10 @@ class WarningActivity : AppCompatActivity() {
     private fun showAdminBlock(countTry: Boolean) {
         val view = ActivityAdminBlockBinding.inflate(layoutInflater)
         setContentView(view.root)
+        // The theme floats this window like a dialog; admin screens cover the whole screen.
+        window.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(getColor(R.color.curbox_background)))
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         val kind = intent.getStringExtra("admin_kind") ?: "app"
         if (kind == "message") {
             showAdminMessage(view)
@@ -937,6 +941,10 @@ class WarningActivity : AppCompatActivity() {
         }
         if (kind == "uninstall") {
             showUninstallCode(view)
+            return
+        }
+        if (kind == "install") {
+            showInstallRequest(view)
             return
         }
         val pkg = intent.getStringExtra("launch_package").orEmpty()
@@ -1045,6 +1053,54 @@ class WarningActivity : AppCompatActivity() {
     }
 
     /** Sends "15 more minutes, please" to the admin. The answer comes as a message on the next sync. */
+    /**
+     * An Install button was stopped: new apps need the admin's yes. The request goes to the
+     * admin at once; after a yes the phone may install for 30 minutes.
+     */
+    private fun showInstallRequest(view: ActivityAdminBlockBinding) {
+        val label = intent.getStringExtra("install_label").orEmpty().ifBlank { getString(R.string.admin_install_unknown_app) }
+        view.tvTitle.setText(R.string.admin_install_title)
+        view.tvMessage.text = getString(R.string.admin_install_message, label)
+        view.targetRow.visibility = View.GONE
+        view.lockIcon.setImageResource(R.drawable.ic_notifications_outline)
+        view.lockIcon.imageTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.curbox_primary))
+        view.lockBadge.backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.curbox_primary_container))
+        view.btnDetails.setText(R.string.admin_install_send_again)
+        view.btnDetails.visibility = View.GONE
+        view.btnDetails.setOnClickListener { sendInstallRequest(view, label) }
+        view.btnHome.setText(R.string.admin_message_ok)
+        view.btnHome.setOnClickListener { goHome() }
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = goHome()
+        })
+        sendInstallRequest(view, label)
+    }
+
+    private fun sendInstallRequest(view: ActivityAdminBlockBinding, label: String) {
+        view.btnDetails.isEnabled = false
+        view.tvDetail.visibility = View.VISIBLE
+        view.tvDetail.setText(R.string.admin_install_sending)
+        lifecycleScope.launch {
+            val config = DataStoreManager(this@WarningActivity).settings.first().adminLinkConfig
+            val code = withContext(Dispatchers.IO) {
+                runCatching {
+                    neth.iecal.curbox.utils.AdminLinkClient.post(
+                        config.serverUrl, "/api/device/install-request", org.json.JSONObject().put("label", label), config.deviceToken
+                    ).code
+                }.getOrDefault(0)
+            }
+            view.tvDetail.setText(
+                when (code) {
+                    200 -> R.string.admin_install_sent
+                    429 -> R.string.admin_install_too_many
+                    else -> R.string.admin_ask_failed
+                }
+            )
+            view.btnDetails.isEnabled = true
+            view.btnDetails.visibility = if (code == 200 || code == 429) View.GONE else View.VISIBLE
+        }
+    }
+
     private fun askMoreTime(view: ActivityAdminBlockBinding) {
         view.btnDetails.isEnabled = false
         lifecycleScope.launch {
@@ -1261,30 +1317,9 @@ class WarningActivity : AppCompatActivity() {
         )
     }
 
-    /**
-     * After the right code: Android's own "Uninstall this app?" question. Device admin is removed
-     * a moment after the request, and Android refuses to remove an active admin, so wait for it.
-     * If the question cannot be opened, the app's page in Settings, where Uninstall now works.
-     */
+    /** After the right code: Android's own "Uninstall this app?" question for MBSI. */
     private suspend fun openSystemUninstall() {
-        withContext(Dispatchers.Default) {
-            repeat(30) {
-                if (!neth.iecal.curbox.utils.AntiUninstallManager.isAdminActive(this@WarningActivity)) return@withContext
-                kotlinx.coroutines.delay(100L)
-            }
-        }
-        val uri = android.net.Uri.parse("package:$packageName")
-        val opened = runCatching {
-            startActivity(Intent(Intent.ACTION_DELETE, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }.isSuccess
-        if (!opened) {
-            runCatching {
-                startActivity(
-                    Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            }
-        }
+        neth.iecal.curbox.utils.SelfUninstall.start(this)
         finish()
     }
 

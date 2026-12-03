@@ -368,6 +368,12 @@ class AdminLinkBlocker : BaseBlocker() {
                 val focusUntil = if (focusLeft > 0) now + focusLeft else 0L
                 val focusChanged = (focusUntil == 0L) != (current.focusUntilMs == 0L) ||
                     kotlin.math.abs(focusUntil - current.focusUntilMs) > 60_000L
+                val installApproval = json.optBoolean("installApproval", false)
+                val installLeft = json.optLong("installAllowLeftMs", 0L)
+                val installUntil = if (installLeft > 0) now + installLeft else 0L
+                val installChanged = installApproval != current.installApproval ||
+                    (installUntil == 0L) != (current.installAllowUntilMs == 0L) ||
+                    kotlin.math.abs(installUntil - current.installAllowUntilMs) > 60_000L
                 // The sync time is only for the Protection screen, so it is not saved every 10 seconds.
                 val saveTime = now - current.lastSyncMs >= SYNC_TIME_SAVE_MS
                 val rulesChanged = apps != current.blockedApps || sites != current.blockedSites ||
@@ -375,7 +381,7 @@ class AdminLinkBlocker : BaseBlocker() {
                     schedules != current.schedules || version != current.policyVersion ||
                     pending != current.pendingApproval || allow != current.allowSites ||
                     verifier != current.releaseVerifier || focusChanged || categories != current.categoryLimits ||
-                    soft != current.limitSoft || ask != current.limitAsk
+                    soft != current.limitSoft || ask != current.limitAsk || installChanged
                 if (rulesChanged || codeSet != current.releaseCodeSet || saveTime) {
                     service.dataStoreManager.updateAdminLinkConfig {
                         if (it.deviceToken == current.deviceToken) {
@@ -385,6 +391,8 @@ class AdminLinkBlocker : BaseBlocker() {
                                 policyVersion = version, pendingApproval = pending, allowSites = allow,
                                 releaseVerifier = verifier, categoryLimits = categories, limitSoft = soft, limitAsk = ask,
                                 focusUntilMs = if (focusChanged) focusUntil else it.focusUntilMs,
+                                installApproval = installApproval,
+                                installAllowUntilMs = if (installChanged) installUntil else it.installAllowUntilMs,
                                 lastRulesChangeMs = if (rulesChanged) now else it.lastRulesChangeMs
                             )
                         } else {
@@ -418,6 +426,9 @@ class AdminLinkBlocker : BaseBlocker() {
                 DeviceOwnerHelper.releaseManagement(service)
                 releaseAdminUninstallProtection()
                 ownerChecked = false
+                // The server says 401 only to a phone the admin really removed (an unknown
+                // token gets 409), so MBSI removes itself from the phone too.
+                if (current.isLinked()) neth.iecal.curbox.utils.SelfUninstall.start(service)
             }
             else -> Log.w(TAG, "Admin answered ${response.code}")
         }

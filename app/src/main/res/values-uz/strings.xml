@@ -344,4 +344,13 @@
     <string name="protection_grant_all_yes">Ruxsat beraman</string>
     <string name="protection_grant_all_done">Hammasi yoqildi. Admin endi bu telefonni boshqara oladi.</string>
     <string name="protection_grant_all_partly">Baʼzi ruxsatlar hali oʻchiq. Qayta urinish uchun Boshqarish uchun ruxsat berish tugmasini bosing.</string>
+    <string name="user_profile_uninstall">MBSI ni oʻchirish</string>
+    <string name="user_profile_uninstall_short">Olti xonali kod kerak</string>
+    <string name="admin_install_title">Avval admindan soʻrang</string>
+    <string name="admin_install_message">Yangi ilova oʻrnatish uchun admin ruxsati kerak. Siz soʻragan ilova: %1$s</string>
+    <string name="admin_install_unknown_app">yangi ilova</string>
+    <string name="admin_install_sending">Soʻrov adminga yuborilmoqda…</string>
+    <string name="admin_install_sent">Soʻrov adminga yuborildi. Admin ruxsat bersa, xabar keladi va 30 daqiqa ichida oʻrnatishingiz mumkin.</string>
+    <string name="admin_install_too_many">Javob kutayotgan soʻrovlaringiz koʻp. Admin javobini kuting.</string>
+    <string name="admin_install_send_again">Qayta yuborish</string>
 </resources>

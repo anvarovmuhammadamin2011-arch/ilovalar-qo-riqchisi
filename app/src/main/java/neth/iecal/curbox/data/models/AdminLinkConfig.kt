@@ -46,9 +46,17 @@ data class AdminLinkConfig(
     /** At the limit the phone only tells the child, it does not block. */
     val limitSoft: Boolean = false,
     /** The limit screen lets the child ask the admin for 15 more minutes. */
-    val limitAsk: Boolean = false
+    val limitAsk: Boolean = false,
+    /** "Ask admin" for new apps: Install buttons are stopped and the admin is asked. */
+    val installApproval: Boolean = false,
+    /** Until then the admin allowed installing (an approved request). */
+    val installAllowUntilMs: Long = 0L
 ) {
     fun isLinked(): Boolean = serverUrl.isNotEmpty() && deviceToken.isNotEmpty()
+
+    /** Installs must wait for the admin right now. */
+    fun installGuarded(now: Long = System.currentTimeMillis()): Boolean =
+        isLinked() && !pendingApproval && installApproval && now >= installAllowUntilMs
 
     fun focusActive(now: Long = System.currentTimeMillis()): Boolean = isLinked() && !pendingApproval && now < focusUntilMs
 }

@@ -637,6 +637,9 @@ public class CurboxAdmin {
                     case "/api/admin/bonus":
                         if (requireAdmin(ex)) adminBonus(ex);
                         return;
+                    case "/api/admin/install-request":
+                        if (requireAdmin(ex)) adminInstallRequest(ex);
+                        return;
                     case "/api/admin/time-request":
                         if (requireAdmin(ex)) adminTimeRequest(ex);
                         return;
@@ -714,6 +717,9 @@ public class CurboxAdmin {
                         return;
                     case "/api/device/release":
                         deviceRelease(ex);
+                        return;
+                    case "/api/device/install-request":
+                        deviceInstallRequest(ex);
                         return;
                     case "/api/device/time-request":
                         deviceTimeRequest(ex);
@@ -1016,6 +1022,9 @@ public class CurboxAdmin {
             long focusLeft = num(device, "focusUntil") - System.currentTimeMillis();
             out.put("focusLeftMs", Math.max(0L, focusLeft));
             out.put("liveView", Boolean.TRUE.equals(device.get("liveView")));
+            // "Ask admin": installs wait for the admin. Time left of an approved install, like focus.
+            out.put("installApproval", "ask".equals(newAppPolicyOf(device)));
+            out.put("installAllowLeftMs", Math.max(0L, num(device, "installAllowUntil") - System.currentTimeMillis()));
             sendJson(ex, 200, out);
         }
     }
@@ -1570,7 +1579,9 @@ public class CurboxAdmin {
                 d.remove("token");
                 d.remove("newApps");
                 d.put("online", now - num(device, "lastSeen") < ONLINE_WINDOW_MS);
-                d.putIfAbsent("newAppPolicy", "allow");
+                d.put("newAppPolicy", newAppPolicyOf(device));
+                d.put("installRequests", recentInstallRequests(device));
+                d.put("installAllowLeftMs", Math.max(0L, num(device, "installAllowUntil") - now));
                 d.put("dailyLimitMinutes", num(device, "dailyLimitMinutes"));
                 d.put("warningMinutes", warningsOf(device));
                 d.put("schedules", schedulesOf(device));
@@ -1692,7 +1703,7 @@ public class CurboxAdmin {
         // The admin's name for the device, like the full name of the student who uses it.
         boolean rename = body.containsKey("fullName");
         String fullName = limit(str(body, "fullName").trim().replaceAll("\\s+", " "), 60);
-        if (!policy.isEmpty() && !policy.equals("allow") && !policy.equals("block")) throw new IllegalArgumentException();
+        if (!policy.isEmpty() && !policy.equals("allow") && !policy.equals("block") && !policy.equals("ask")) throw new IllegalArgumentException();
         if (policy.isEmpty() && !rename) throw new IllegalArgumentException();
         synchronized (LOCK) {
             Map<String, Object> device = findIn(devices, "id", deviceId);
@@ -1700,7 +1711,7 @@ public class CurboxAdmin {
                 sendJson(ex, 404, error("no_device"));
                 return;
             }
-            if (!policy.isEmpty() && !policy.equals(device.get("newAppPolicy"))) {
+            if (!policy.isEmpty() && !policy.equals(newAppPolicyOf(device))) {
                 device.put("newAppPolicy", policy);
                 save();
                 logActivity(actor(), "new_app_policy", policy, "ok", device);
@@ -1979,6 +1990,136 @@ public class CurboxAdmin {
             else if (!message.isEmpty()) queueMessage(device, message);
             markChanged(device);
             logActivity(actor(), approve ? "time_approved" : "time_denied", "+" + num(req, "minutes") + " min", "ok", device);
+            save();
+        }
+        sendJson(ex, 200, ok());
+    }
+
+    static final long INSTALL_WINDOW_MS = 30 * 60_000L;
+    static final int MAX_INSTALL_REQUESTS = 30;
+
+    /** allow, block or ask. A device the admin never set asks: new installs wait for the admin. */
+    static String newAppPolicyOf(Map<String, Object> device) {
+        String p = str(device, "newAppPolicy");
+        return p.equals("allow") || p.equals("block") ? p : "ask";
+    }
+
+    /**
+     * Call with LOCK held. kind "install": the phone was stopped at an Install button, the app is
+     * not there yet. kind "installed": it got onto the phone anyway and stays blocked meanwhile.
+     * A pending request for the same app is reused. Returns the request.
+     */
+    static Map<String, Object> addInstallRequest(Map<String, Object> device, String label, String pkg, String kind, long now) {
+        List<Map<String, Object>> list = mapsOf(device.get("installRequests"));
+        for (Map<String, Object> r : list) {
+            boolean same = !pkg.isEmpty() ? pkg.equals(str(r, "pkg")) : label.equalsIgnoreCase(str(r, "label")) && str(r, "pkg").isEmpty();
+            if (same && "pending".equals(str(r, "status"))) {
+                r.put("at", now);
+                return r;
+            }
+        }
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("id", randomHex(6));
+        req.put("label", label.isEmpty() ? pkg : label);
+        if (!pkg.isEmpty()) req.put("pkg", pkg);
+        req.put("kind", kind);
+        req.put("at", now);
+        req.put("status", "pending");
+        List<Object> out = new ArrayList<>(list);
+        out.add(req);
+        while (out.size() > MAX_INSTALL_REQUESTS) out.remove(0);
+        device.put("installRequests", out);
+        logActivity(personName(device), "install_request", str(req, "label"), "ok", device);
+        notifyAdmin("install_request", personName(device) + " wants to install " + str(req, "label") + ".", device);
+        return req;
+    }
+
+    /** Call with LOCK held. Pending requests, then the last answered ones, newest first. */
+    static List<Object> recentInstallRequests(Map<String, Object> device) {
+        List<Object> out = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        List<Map<String, Object>> list = new ArrayList<>(mapsOf(device.get("installRequests")));
+        Collections.reverse(list);
+        for (Map<String, Object> r : list) {
+            boolean pending = "pending".equals(str(r, "status"));
+            if (pending || now - num(r, "answeredAt") < 7L * 24 * 3600_000L) out.add(new LinkedHashMap<>(r));
+        }
+        return out;
+    }
+
+    /** POST {label}: the phone stopped an install and asks the admin for it. */
+    static void deviceInstallRequest(HttpExchange ex) throws IOException {
+        String token = header(ex, "X-Device-Token");
+        Map<String, Object> body = readJsonObject(ex);
+        String label = cleanText(str(body, "label"), 100);
+        String pkg = limit(str(body, "pkg").trim(), 200);
+        if (!pkg.matches("[A-Za-z0-9_.]{0,200}")) pkg = "";
+        if (label.isEmpty()) label = pkg;
+        if (label.isEmpty()) label = "?";
+        synchronized (LOCK) {
+            Map<String, Object> device = token.isEmpty() ? null : findIn(devices, "token", token);
+            if (device == null) {
+                sendJson(ex, 403, error("unknown_device"));
+                return;
+            }
+            long now = System.currentTimeMillis();
+            if (now < num(device, "installAllowUntil")) {
+                sendJson(ex, 200, Map.of("ok", true, "status", "approved"));
+                return;
+            }
+            int pending = 0;
+            for (Map<String, Object> r : mapsOf(device.get("installRequests"))) if ("pending".equals(str(r, "status"))) pending++;
+            if (pending >= 10) {
+                sendJson(ex, 429, error("too_many"));
+                return;
+            }
+            addInstallRequest(device, label, pkg, "install", now);
+            save();
+        }
+        sendJson(ex, 200, Map.of("ok", true, "status", "pending"));
+    }
+
+    /**
+     * POST {deviceId, id, approve, message}. Yes to an app not installed yet opens a 30 minute
+     * window for installing; yes to an app already on the phone unblocks it. The phone is told.
+     */
+    static void adminInstallRequest(HttpExchange ex) throws IOException {
+        Map<String, Object> body = readJsonObject(ex);
+        boolean approve = Boolean.TRUE.equals(body.get("approve"));
+        String message = limit(str(body, "message").trim(), MAX_MESSAGE_CHARS);
+        synchronized (LOCK) {
+            Map<String, Object> device = findIn(devices, "id", str(body, "deviceId"));
+            Map<String, Object> req = null;
+            if (device != null) {
+                for (Map<String, Object> r : mapsOf(device.get("installRequests"))) if (str(r, "id").equals(str(body, "id"))) req = r;
+            }
+            if (req == null || !"pending".equals(str(req, "status"))) {
+                sendJson(ex, 404, error("no_request"));
+                return;
+            }
+            long now = System.currentTimeMillis();
+            req.put("status", approve ? "approved" : "denied");
+            req.put("answeredAt", now);
+            String pkg = str(req, "pkg");
+            if (approve) {
+                if (!pkg.isEmpty()) {
+                    List<String> blocked = strings(device.get("blockedApps"));
+                    if (blocked.remove(pkg)) device.put("blockedApps", blocked);
+                } else {
+                    device.put("installAllowUntil", now + INSTALL_WINDOW_MS);
+                }
+            }
+            // Requests for the same app are answered together.
+            for (Map<String, Object> r : mapsOf(device.get("installRequests"))) {
+                if (r != req && "pending".equals(str(r, "status")) && str(r, "label").equalsIgnoreCase(str(req, "label"))
+                    && (pkg.isEmpty() || pkg.equals(str(r, "pkg")) || str(r, "pkg").isEmpty())) {
+                    r.put("status", req.get("status"));
+                    r.put("answeredAt", now);
+                }
+            }
+            if (!message.isEmpty()) queueMessage(device, message);
+            markChanged(device);
+            logActivity(actor(), approve ? "install_approved" : "install_denied", str(req, "label"), "ok", device);
             save();
         }
         sendJson(ex, 200, ok());
@@ -2439,7 +2580,10 @@ public class CurboxAdmin {
                 if (o instanceof Map) known.add(String.valueOf(((Map<?, ?>) o).get("p")));
             }
             String platform = str(device, "platform");
-            boolean blockNew = "block".equals(device.get("newAppPolicy"));
+            String policy = newAppPolicyOf(device);
+            boolean installOpen = now < num(device, "installAllowUntil");
+            boolean ask = "ask".equals(policy) && !installOpen;
+            boolean blockNew = "block".equals(policy) || ask;
             List<String> blocked = strings(device.get("blockedApps"));
             boolean blockedChanged = false;
             int logged = 0;
@@ -2457,9 +2601,10 @@ public class CurboxAdmin {
                 if (logged++ < 50) {
                     logActivity("system", "new_app", String.valueOf(app.get("l")), block ? "blocked" : "allowed", device);
                 }
+                if (block && ask) addInstallRequest(device, String.valueOf(app.get("l")), pkg, "installed", now);
                 if (firstNew == null) firstNew = String.valueOf(app.get("l"));
             }
-            if (firstNew != null) {
+            if (firstNew != null && !ask) {
                 notifyAdmin("new_app", logged == 1 ? "New app on " + str(device, "name") + ": " + firstNew
                     : logged + " new apps on " + str(device, "name") + ".", device);
             }
@@ -2653,6 +2798,7 @@ public class CurboxAdmin {
         NOTIFY_TYPES.put("limit_reached", true);
         NOTIFY_TYPES.put("sync_failed", false);
         NOTIFY_TYPES.put("time_request", true);
+        NOTIFY_TYPES.put("install_request", true);
     }
 
     /** {"new_device": {"panel": true, "toast": true}, ...}, with defaults for anything unset. */

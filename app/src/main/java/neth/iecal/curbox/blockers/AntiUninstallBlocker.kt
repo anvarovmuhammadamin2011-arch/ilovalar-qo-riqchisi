@@ -69,6 +69,22 @@ class AntiUninstallBlocker : BaseBlocker() {
             "останов", "отключ", "очистить",
             "to'xtat", "toʻxtat", "to‘xtat", "faolsiz", "tozalash"
         )
+        // App stores, where an Install button is pressed.
+        private val STORE_PACKAGES = setOf(
+            "com.android.vending", "com.huawei.appmarket", "com.xiaomi.mipicks", "com.xiaomi.market",
+            "com.sec.android.app.samsungapps", "com.heytap.market", "com.oppo.market", "com.bbk.appstore",
+            "ru.vk.store", "com.transsion.phoenix", "com.uptodown"
+        )
+        // An Install button, in English, Russian and Uzbek.
+        private val INSTALL_WORDS = listOf("Install", "Установить", "O'rnatish", "Oʻrnatish", "O‘rnatish", "O'rnatmoq", "Get")
+        // Store page words that are not an app's name.
+        private val NOT_APP_NAME = listOf(
+            "install", "установить", "rnatish", "open", "открыть", "update", "обновить", "uninstall", "удалить",
+            "contains ads", "реклама", "in-app", "покупк", "rated", "reviews", "отзыв", "downloads", "скачиван",
+            "google play", "play market", "app info", "about this app", "search", "поиск"
+        )
+        // The confirm button of Android's uninstall question.
+        private val CONFIRM_WORDS = listOf("OK", "Uninstall", "Удалить", "O'chirish", "Oʻchirish", "O‘chirish")
         // Protection starts this long after the first install, so a new phone can be set up.
         private const val ARM_DELAY_MS = 5 * 60 * 1000L
         private val SERVICE_LABELS = listOf("App Blocker")
@@ -91,6 +107,10 @@ class AntiUninstallBlocker : BaseBlocker() {
     @Volatile private var config: AntiUninstallConfig = AntiUninstallConfig()
     // A phone the admin manages, with a release code set: removing Curbox always needs that code.
     @Volatile private var adminCodeRequired = false
+    // The admin link: "Ask admin" for new apps stops Install buttons.
+    @Volatile private var linkConfig: neth.iecal.curbox.data.models.AdminLinkConfig? = null
+    private var lastInstallScan = 0L
+    private var lastInstallScreen = 0L
     private var lastScreenScan = 0L
     private var lastUninstallScan = 0L
     private var lastCodeScreen = 0L
@@ -120,6 +140,7 @@ class AntiUninstallBlocker : BaseBlocker() {
                 // This blocker only runs while accessibility is already ON, so it guards
                 // disabling, never the first-time enable during onboarding.
                 adminCodeRequired = it.adminLinkConfig.isLinked()
+                linkConfig = it.adminLinkConfig
             }
         }
     }
@@ -164,6 +185,7 @@ class AntiUninstallBlocker : BaseBlocker() {
                     val settings = service.dataStoreManager.settings.first()
                     config = settings.antiUninstallConfig2
                     adminCodeRequired = settings.adminLinkConfig.isLinked()
+                    linkConfig = settings.adminLinkConfig
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -175,6 +197,21 @@ class AntiUninstallBlocker : BaseBlocker() {
 
     fun doAntiUninstallCheck(event: AccessibilityEvent?) {
         event ?: return
+        // Removal was allowed (right code, or the admin removed this phone): confirm Android's
+        // "Uninstall MBSI?" question instead of bouncing from it.
+        val eventPkg = event.packageName?.toString().orEmpty()
+        if (eventPkg.endsWith("packageinstaller") && neth.iecal.curbox.utils.SelfUninstall.isPending(service)) {
+            confirmOwnUninstall(event)
+            return
+        }
+        // "Ask admin": an Install button is stopped and the admin is asked.
+        if (linkConfig?.installGuarded() == true && eventPkg != service.packageName) {
+            val label = installAttempt(event, eventPkg)
+            if (label != null) {
+                stopInstall(label)
+                return
+            }
+        }
         val current = config
         val managed = adminCodeRequired
         if (!current.isEnabled && !managed) return
@@ -334,6 +371,129 @@ class AntiUninstallBlocker : BaseBlocker() {
         try {
             if (!hasCurboxLabel(root)) return false
             return hasAnyText(root, UNINSTALL_WORDS)
+        } finally {
+            NodeFinder.recycle(root)
+        }
+    }
+
+    /**
+     * The app name when this event is an install attempt: a tap on Install in an app store, or
+     * Android's own "Install this app?" question for a downloaded APK. MBSI's own updates pass.
+     */
+    private fun installAttempt(event: AccessibilityEvent, pkg: String): String? {
+        val type = event.eventType
+        if (pkg in STORE_PACKAGES) {
+            if (type != AccessibilityEvent.TYPE_VIEW_CLICKED) return null
+            var clicked = buildString {
+                event.text?.forEach { append(it).append(' ') }
+                event.contentDescription?.let { append(it) }
+            }.trim()
+            if (clicked.isEmpty()) {
+                val source = event.source
+                if (source != null) {
+                    try {
+                        clicked = (source.text ?: source.contentDescription)?.toString()?.trim().orEmpty()
+                    } finally {
+                        NodeFinder.recycle(source)
+                    }
+                }
+            }
+            if (INSTALL_WORDS.none { clicked.equals(it, ignoreCase = true) }) return null
+            val root = service.rootInActiveWindow ?: return ""
+            try {
+                if (hasCurboxLabel(root)) return null
+                return guessAppName(root).orEmpty()
+            } finally {
+                NodeFinder.recycle(root)
+            }
+        }
+        if (!pkg.endsWith("packageinstaller")) return null
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return null
+        val now = SystemClock.uptimeMillis()
+        if (now - lastInstallScan < UNINSTALL_SCAN_INTERVAL_MS) return null
+        lastInstallScan = now
+        val root = service.rootInActiveWindow ?: return null
+        try {
+            if (hasCurboxLabel(root)) return null
+            // "install" also matches "Uninstall": an uninstall question is not an install.
+            if (hasAnyText(root, UNINSTALL_WORDS)) return null
+            val buttons = root.findAccessibilityNodeInfosByViewId("android:id/button1").orEmpty()
+            val hasInstallButton = buttons.any { b -> INSTALL_WORDS.any { b.text?.toString()?.trim().equals(it, ignoreCase = true) } } ||
+                INSTALL_WORDS.any { word ->
+                    root.findAccessibilityNodeInfosByText(word)?.any { it.isClickable && it.text?.toString()?.trim().equals(word, ignoreCase = true) } == true
+                }
+            if (!hasInstallButton) return null
+            for (id in listOf("$pkg:id/app_name", "android:id/alertTitle", "$pkg:id/install_confirm_question")) {
+                val text = root.findAccessibilityNodeInfosByViewId(id)?.firstOrNull()?.text?.toString()?.trim()
+                if (!text.isNullOrEmpty() && text.length <= 60 && !text.contains("?")) return text
+            }
+            return guessAppName(root).orEmpty()
+        } finally {
+            NodeFinder.recycle(root)
+        }
+    }
+
+    /** The first short text on screen that looks like an app's name. */
+    private fun guessAppName(root: AccessibilityNodeInfo): String? {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var seen = 0
+        while (queue.isNotEmpty() && seen < 300) {
+            val node = queue.removeFirst()
+            seen++
+            val text = node.text?.toString()?.trim().orEmpty()
+            val lower = text.lowercase(Locale.ROOT)
+            if (text.length in 2..50 && !text.contains("?") && text.any { it.isLetter() } && !text.contains("★") &&
+                NOT_APP_NAME.none { lower.contains(it) }
+            ) return text
+            for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
+        }
+        return null
+    }
+
+    /** Back out of the install and tell the child the admin is asked. */
+    private fun stopInstall(label: String) {
+        service.pressBack()
+        val now = SystemClock.uptimeMillis()
+        if (now - lastInstallScreen < CODE_SCREEN_COOLDOWN_MS) return
+        lastInstallScreen = now
+        val intent = android.content.Intent(service, neth.iecal.curbox.ui.activity.WarningActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            .putExtra("mode", neth.iecal.curbox.Constants.WARNING_SCREEN_MODE_ADMIN_BLOCK)
+            .putExtra("admin_kind", "install")
+            .putExtra("install_label", label)
+        mainHandler.postDelayed({
+            try {
+                service.startActivity(intent)
+            } catch (e: Exception) {
+                CrashLogger(service).logNonFatalError(e)
+            }
+        }, 120L)
+    }
+
+    /** Taps OK on Android's uninstall question, only when the question names MBSI. */
+    private fun confirmOwnUninstall(event: AccessibilityEvent) {
+        val type = event.eventType
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        ) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastUninstallScan < UNINSTALL_SCAN_INTERVAL_MS) return
+        lastUninstallScan = now
+        val root = service.rootInActiveWindow ?: return
+        try {
+            if (!hasCurboxLabel(root) || !hasAnyText(root, UNINSTALL_WORDS)) return
+            val byId = root.findAccessibilityNodeInfosByViewId("android:id/button1")
+            val button = byId?.firstOrNull { it.isEnabled && it.isClickable }
+                ?: CONFIRM_WORDS.firstNotNullOfOrNull { word ->
+                    root.findAccessibilityNodeInfosByText(word)?.firstOrNull { node ->
+                        node.isClickable && node.isEnabled &&
+                            node.text?.toString()?.trim()?.equals(word, ignoreCase = true) == true
+                    }
+                }
+            if (button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) {
+                neth.iecal.curbox.utils.SelfUninstall.clear(service)
+            }
         } finally {
             NodeFinder.recycle(root)
         }
