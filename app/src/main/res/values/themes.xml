@@ -60,6 +60,13 @@
         <item name="fontFamily">@font/coolvetica</item>
     </style>
 
+    <!-- Admin screens (blocks, messages, codes): a normal window that covers the whole screen. -->
+    <style name="Theme.Curbox.AdminScreen" parent="Theme.Curbox">
+        <item name="android:windowBackground">@color/curbox_background</item>
+        <item name="android:fontFamily">@font/inter</item>
+        <item name="fontFamily">@font/inter</item>
+    </style>
+
     <style name="Theme.Curbox.TransparentDialog" parent="Theme.Material3.DayNight">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowIsTranslucent">true</item>

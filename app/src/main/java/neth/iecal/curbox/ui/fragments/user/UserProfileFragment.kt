@@ -49,7 +49,7 @@ class UserProfileFragment : Fragment() {
         // Removing MBSI needs the admin's six digit code; after it Android asks to uninstall.
         binding.rowUninstall.setOnClickListener {
             startActivity(
-                Intent(requireContext(), neth.iecal.curbox.ui.activity.WarningActivity::class.java)
+                Intent(requireContext(), neth.iecal.curbox.ui.activity.AdminScreenActivity::class.java)
                     .putExtra("mode", neth.iecal.curbox.Constants.WARNING_SCREEN_MODE_ADMIN_BLOCK)
                     .putExtra("admin_kind", "uninstall")
             )

@@ -212,7 +212,7 @@ class AdminLinkBlocker : BaseBlocker() {
     /** Leaves the blocked app and opens WarningActivity in its admin mode. Call on the main thread. */
     private fun showBlock(kind: Kind, packageName: String, site: String? = null, schedule: AdminSchedule? = null, category: String? = null) {
         service.pressHome()
-        val intent = Intent(service, WarningActivity::class.java).apply {
+        val intent = Intent(service, neth.iecal.curbox.ui.activity.AdminScreenActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
             putExtra("mode", Constants.WARNING_SCREEN_MODE_ADMIN_BLOCK)
             putExtra("admin_kind", kind.extra)
@@ -473,7 +473,7 @@ class AdminLinkBlocker : BaseBlocker() {
         // Only the picture on screen now is kept.
         service.filesDir.listFiles { f -> f.name.startsWith("admin_message_") && f.absolutePath != imagePath }?.forEach { it.delete() }
 
-        val intent = Intent(service, WarningActivity::class.java).apply {
+        val intent = Intent(service, neth.iecal.curbox.ui.activity.AdminScreenActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
             putExtra("mode", Constants.WARNING_SCREEN_MODE_ADMIN_BLOCK)
             putExtra("admin_kind", "message")

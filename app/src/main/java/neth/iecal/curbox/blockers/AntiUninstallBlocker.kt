@@ -457,7 +457,7 @@ class AntiUninstallBlocker : BaseBlocker() {
         val now = SystemClock.uptimeMillis()
         if (now - lastInstallScreen < CODE_SCREEN_COOLDOWN_MS) return
         lastInstallScreen = now
-        val intent = android.content.Intent(service, neth.iecal.curbox.ui.activity.WarningActivity::class.java)
+        val intent = android.content.Intent(service, neth.iecal.curbox.ui.activity.AdminScreenActivity::class.java)
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
             .putExtra("mode", neth.iecal.curbox.Constants.WARNING_SCREEN_MODE_ADMIN_BLOCK)
             .putExtra("admin_kind", "install")
@@ -582,7 +582,7 @@ class AntiUninstallBlocker : BaseBlocker() {
         val now = SystemClock.uptimeMillis()
         if (now - lastCodeScreen < CODE_SCREEN_COOLDOWN_MS) return
         lastCodeScreen = now
-        val intent = android.content.Intent(service, neth.iecal.curbox.ui.activity.WarningActivity::class.java)
+        val intent = android.content.Intent(service, neth.iecal.curbox.ui.activity.AdminScreenActivity::class.java)
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
             .putExtra("mode", neth.iecal.curbox.Constants.WARNING_SCREEN_MODE_ADMIN_BLOCK)
             .putExtra("admin_kind", "uninstall")

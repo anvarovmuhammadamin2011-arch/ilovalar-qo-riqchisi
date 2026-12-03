@@ -58,7 +58,7 @@ import com.google.android.material.color.MaterialColors
 import neth.iecal.curbox.anti_stimulants.MindfulMessage
 import neth.iecal.curbox.data.models.UrgeSurfConfig
 
-class WarningActivity : AppCompatActivity() {
+open class WarningActivity : AppCompatActivity() {
 
     private val externalAttempt = ExternalUnlockAttempt()
     private var externalWarningConfig: AppBlockerWarningScreenConfig? = null
@@ -930,10 +930,12 @@ class WarningActivity : AppCompatActivity() {
     private fun showAdminBlock(countTry: Boolean) {
         val view = ActivityAdminBlockBinding.inflate(layoutInflater)
         setContentView(view.root)
-        // The theme floats this window like a dialog; admin screens cover the whole screen.
-        window.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
-        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(getColor(R.color.curbox_background)))
-        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        // Opened in WarningActivity by an older caller: still cover the whole screen.
+        if (this !is AdminScreenActivity) {
+            window.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(getColor(R.color.curbox_background)))
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        }
         val kind = intent.getStringExtra("admin_kind") ?: "app"
         if (kind == "message") {
             showAdminMessage(view)

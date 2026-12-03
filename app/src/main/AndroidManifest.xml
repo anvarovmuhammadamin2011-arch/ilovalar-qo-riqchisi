@@ -44,6 +44,14 @@
             android:theme="@style/Theme.Curbox.TransparentDialog" />
 
         <activity
+            android:name=".ui.activity.AdminScreenActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.Curbox.AdminScreen" />
+
+        <activity
             android:name=".ui.activity.SipStretchBreakActivity"
             android:excludeFromRecents="true"
             android:exported="false"
