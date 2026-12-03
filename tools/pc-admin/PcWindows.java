@@ -254,6 +254,11 @@ final class PcWindows implements PcOs {
         CurboxAdmin.runQuietly("icacls", publicDir.toString(), "/grant", SID_USERS + ":(OI)(CI)RX", "/Q");
     }
 
+    /** The public folder's own rights already let users read it. */
+    @Override
+    public void makeReadable(Path file) {
+    }
+
     /**
      * Two ways in, so a closed helper comes back: the machine Run key at every sign in, and a
      * task for the Users group that the agent can start again for signed in users.

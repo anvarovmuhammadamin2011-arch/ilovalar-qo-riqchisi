@@ -66,6 +66,9 @@ interface PcOs {
      */
     void secureAgentDir(Path agentDir, Path publicDir);
 
+    /** Lets users read a file the agent wrote in its public folder (the helper key, the managed mark). */
+    void makeReadable(Path file);
+
     /** With admin rights, at agent start: makes the helper start in every user's session. */
     void setUpHelper(String appPath);
 
@@ -90,6 +93,7 @@ interface PcOs {
     static PcOs current() {
         String name = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         if (name.startsWith("windows")) return PcWindows.INSTANCE;
+        if (name.startsWith("linux")) return PcLinux.INSTANCE;
         throw new UnsupportedOperationException("MBSI for computers does not support " + name + " yet.");
     }
 }

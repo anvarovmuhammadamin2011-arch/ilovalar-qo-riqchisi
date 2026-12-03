@@ -1,0 +1,490 @@
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
+
+/**
+ * Linux parts of the computer agent, for Ubuntu and Debian: a systemd service as root,
+ * /etc/hosts, programs from .desktop files, sessions from loginctl, and a helper started by
+ * the desktop's autostart in each user's session. The front window and screen need Xorg.
+ */
+final class PcLinux implements PcOs {
+
+    static final PcLinux INSTANCE = new PcLinux();
+
+    static final String SERVICE = "mbsi-agent";
+    static final Path SERVICE_FILE = Paths.get("/etc/systemd/system/" + SERVICE + ".service");
+    static final Path AUTOSTART_FILE = Paths.get("/etc/xdg/autostart/mbsi-helper.desktop");
+
+    /** Never closed, even when an admin blocks them: the desktop, sign in, sound and MBSI itself. */
+    static final Set<String> ESSENTIAL = Set.of(
+        "mbsi", "java", "systemd", "dbus-daemon", "dbus-broker", "xorg", "xwayland", "gdm3", "gdm", "lightdm",
+        "gnome-shell", "gnome-session-binary", "gnome-settings-daemon", "nautilus", "xfce4-session", "xfwm4",
+        "xfce4-panel", "xfdesktop", "thunar", "cinnamon", "cinnamon-session", "nemo", "mate-session", "marco",
+        "mate-panel", "caja", "plasmashell", "kwin_x11", "kwin_wayland", "dolphin", "pipewire", "wireplumber",
+        "pulseaudio", "ibus-daemon", "polkitd", "networkmanager", "nm-applet", "sudo", "pkexec", "bash", "sh",
+        "xprop", "xprintidle", "gdbus", "sleep", "readlink", "awk", "loginctl", "systemd-run", "systemctl"
+    );
+
+    /** Screen lockers in front mean nobody is using the computer. */
+    static final Set<String> TRACK_SKIP = Set.of(
+        "gnome-screensaver", "xfce4-screensaver", "light-locker", "xscreensaver", "i3lock", "cinnamon-screensaver",
+        "mate-screensaver", "kscreenlocker_greet"
+    );
+
+    /** Folders only root can change: what is in them was installed by an admin. */
+    static final List<String> ADMIN_FOLDERS = List.of(
+        "/usr/", "/bin/", "/sbin/", "/lib/", "/lib64/", "/opt/", "/snap/", "/var/lib/flatpak/", "/var/lib/snapd/", "/etc/"
+    );
+
+    /** Launchers whose program runs under another name. */
+    static final Map<String, String> ALIASES = Map.of(
+        "google-chrome", "chrome", "google-chrome-stable", "chrome", "chromium-browser", "chromium",
+        "microsoft-edge", "msedge", "microsoft-edge-stable", "msedge"
+    );
+
+    /**
+     * Prints "pid|idle ms|program" every 5 seconds for the window in front (Xorg), with the
+     * idle time from xprintidle or GNOME's idle monitor. Ends when the helper stops reading.
+     */
+    static final String TRACKER_SCRIPT = String.join("\n",
+        "while true; do",
+        "  w=$(xprop -root _NET_ACTIVE_WINDOW 2>/dev/null | awk '{print $NF}')",
+        "  pid=''; name=''",
+        "  case \"$w\" in 0x*) pid=$(xprop -id \"$w\" _NET_WM_PID 2>/dev/null | awk '{print $NF}');; esac",
+        "  case \"$pid\" in ''|*[!0-9]*) pid='';; *) name=$(basename \"$(readlink /proc/$pid/exe 2>/dev/null)\" 2>/dev/null);; esac",
+        "  idle=$(xprintidle 2>/dev/null)",
+        "  if [ -z \"$idle\" ]; then",
+        "    idle=$(gdbus call --session --dest org.gnome.Mutter.IdleMonitor --object-path /org/gnome/Mutter/IdleMonitor/Core"
+            + " --method org.gnome.Mutter.IdleMonitor.GetIdletime 2>/dev/null | tr -dc '0-9 ' | awk '{print $NF}')",
+        "  fi",
+        "  echo \"$pid|${idle:-0}|$name\" || exit 0",
+        "  sleep 5",
+        "done");
+
+    private PcLinux() {
+    }
+
+    @Override
+    public String platform() {
+        return "linux";
+    }
+
+    /** "Ubuntu 24.04.1 LTS" from /etc/os-release. */
+    @Override
+    public String osVersion() {
+        try {
+            return CurboxAdmin.limit(osRelease(new String(Files.readAllBytes(Paths.get("/etc/os-release")), StandardCharsets.UTF_8)), 40);
+        } catch (IOException e) {
+            return "Linux";
+        }
+    }
+
+    static String osRelease(String text) {
+        for (String line : text.split("\n")) {
+            if (line.startsWith("PRETTY_NAME=")) {
+                String v = line.substring(12).trim().replaceAll("^\"|\"$", "");
+                if (!v.isEmpty()) return v;
+            }
+        }
+        return "Linux";
+    }
+
+    @Override
+    public String computerName() {
+        try {
+            String name = new String(Files.readAllBytes(Paths.get("/etc/hostname")), StandardCharsets.UTF_8).trim();
+            if (!name.isEmpty()) return CurboxAdmin.limit(name, 60);
+        } catch (IOException ignored) {
+            // below
+        }
+        String env = System.getenv("HOSTNAME");
+        return env == null || env.trim().isEmpty() ? "Computer" : env.trim();
+    }
+
+    @Override
+    public Path defaultAgentDir() {
+        return Paths.get("/var/lib/mbsi");
+    }
+
+    @Override
+    public Path defaultHostsFile() {
+        return Paths.get("/etc/hosts");
+    }
+
+    @Override
+    public String hostsNewline() {
+        return "\n";
+    }
+
+    /** systemd-resolved keeps answers for a while; other setups read /etc/hosts each time. */
+    @Override
+    public void flushDns() {
+        if (CurboxAdmin.runQuietly("resolvectl", "flush-caches") != 0) CurboxAdmin.runQuietly("systemd-resolve", "--flush-caches");
+    }
+
+    @Override
+    public Set<String> essential() {
+        return ESSENTIAL;
+    }
+
+    /** "/usr/bin/Telegram" or "Telegram" -> "telegram". */
+    @Override
+    public String blockKey(String app) {
+        String name = app.trim();
+        name = name.substring(name.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+        return ALIASES.getOrDefault(name, name);
+    }
+
+    @Override
+    public boolean adminInstalled(String path) {
+        return adminFolder(path);
+    }
+
+    static boolean adminFolder(String path) {
+        if (!path.startsWith("/") || path.contains("/../")) return false;
+        for (String folder : ADMIN_FOLDERS) if (path.startsWith(folder)) return true;
+        return false;
+    }
+
+    /** The file name of what runs, from /proc/<pid>/exe; null when it cannot be read. */
+    @Override
+    public String processKey(ProcessHandle process) {
+        Optional<String> command = process.info().command();
+        if (!command.isPresent()) return null;
+        String path = command.get();
+        // A program replaced while running shows as "name (deleted)".
+        if (path.endsWith(" (deleted)")) path = path.substring(0, path.length() - 10);
+        return path.substring(path.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+    }
+
+    // ------------------------------------------------------------ programs
+
+    /** Application menus of the system, snaps, flatpaks and every user. */
+    static List<Path> desktopFolders() {
+        List<Path> folders = new ArrayList<>();
+        for (String f : new String[] {"/usr/share/applications", "/usr/local/share/applications",
+            "/var/lib/snapd/desktop/applications", "/var/lib/flatpak/exports/share/applications"}) {
+            folders.add(Paths.get(f));
+        }
+        try (Stream<Path> homes = Files.list(Paths.get("/home"))) {
+            homes.forEach(h -> {
+                folders.add(h.resolve(".local/share/applications"));
+                folders.add(h.resolve(".local/share/flatpak/exports/share/applications"));
+            });
+        } catch (IOException ignored) {
+            // no /home
+        }
+        return folders;
+    }
+
+    @Override
+    public List<Map<String, Object>> scanPrograms(Path workDir) {
+        Map<String, String> byKey = new LinkedHashMap<>();
+        for (Path folder : desktopFolders()) {
+            if (!Files.isDirectory(folder)) continue;
+            try (Stream<Path> files = Files.list(folder)) {
+                for (Path file : (Iterable<Path>) files.filter(f -> f.toString().endsWith(".desktop"))::iterator) {
+                    String[] entry;
+                    try {
+                        entry = desktopEntry(new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
+                    } catch (IOException e) {
+                        continue;
+                    }
+                    if (entry == null) continue;
+                    String key = blockKey(entry[1]);
+                    if (key.isEmpty() || ESSENTIAL.contains(key)) continue;
+                    byKey.putIfAbsent(key, entry[0]);
+                }
+            } catch (IOException e) {
+                System.out.println("Could not read " + folder + ": " + e);
+            }
+        }
+        return PcUser.programList(byKey);
+    }
+
+    /**
+     * {name, program} of a menu entry people can start, or null. The program is the command
+     * of Exec without its arguments, env settings or the flatpak and snap wrappers.
+     */
+    static String[] desktopEntry(String text) {
+        String name = "";
+        String exec = "";
+        boolean inEntry = false;
+        boolean app = false;
+        for (String raw : text.split("\n")) {
+            String line = raw.trim();
+            if (line.startsWith("[")) {
+                inEntry = line.equals("[Desktop Entry]");
+                continue;
+            }
+            if (!inEntry) continue;
+            if (line.equals("Type=Application")) app = true;
+            if (line.equals("NoDisplay=true") || line.equals("Hidden=true") || line.equals("Terminal=true")) return null;
+            if (line.startsWith("Name=") && name.isEmpty()) name = line.substring(5).trim();
+            if (line.startsWith("Exec=") && exec.isEmpty()) exec = line.substring(5).trim();
+        }
+        if (!app || name.isEmpty() || exec.isEmpty()) return null;
+        String program = execProgram(exec);
+        return program.isEmpty() ? null : new String[] {CurboxAdmin.limit(name, 80), program};
+    }
+
+    static String execProgram(String exec) {
+        List<String> words = new ArrayList<>();
+        for (String w : exec.split("\\s+")) {
+            String t = w.replaceAll("^[\"']|[\"']$", "");
+            if (!t.isEmpty()) words.add(t);
+        }
+        int i = 0;
+        if (i < words.size() && (words.get(i).equals("env") || words.get(i).endsWith("/env"))) i++;
+        while (i < words.size() && words.get(i).matches("[A-Za-z_][A-Za-z0-9_]*=.*")) i++;
+        if (i >= words.size()) return "";
+        String program = words.get(i);
+        String base = program.substring(program.lastIndexOf('/') + 1);
+        if (base.equals("flatpak")) {
+            for (String w : words) if (w.startsWith("--command=")) return w.substring(10);
+            // "flatpak run [options] org.mozilla.firefox ...": the app id's last part.
+            int run = words.indexOf("run");
+            for (int j = run < 0 ? i + 1 : run + 1; j < words.size(); j++) {
+                String w = words.get(j);
+                if (!w.startsWith("-")) return w.substring(w.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+            }
+            return "";
+        }
+        if (program.startsWith("/snap/bin/")) {
+            // "/snap/bin/telegram-desktop" or "/snap/bin/foo.bar": the snap's own command.
+            return base.substring(base.lastIndexOf('.') + 1);
+        }
+        return base;
+    }
+
+    // ------------------------------------------------------------ install and service
+
+    /** pkexec asks for an admin's password in the desktop's own window. */
+    @Override
+    public int runElevated(String exe, String flag, String argument) {
+        return CurboxAdmin.runQuietly("pkexec", exe, flag, argument);
+    }
+
+    static String serviceUnit(String appPath) {
+        return "[Unit]\n"
+            + "Description=MBSI: applies the programs and websites blocked by the admin\n"
+            + "After=network-online.target\n"
+            + "Wants=network-online.target\n\n"
+            + "[Service]\n"
+            + "ExecStart=" + appPath + " --agent\n"
+            + "Restart=always\n"
+            + "RestartSec=5\n"
+            // Files the agent makes are its own: the link and usage stay private.
+            + "UMask=0077\n\n"
+            + "[Install]\n"
+            + "WantedBy=multi-user.target\n";
+    }
+
+    @Override
+    public int installAgentService(String appPath, Path agentDir) {
+        try {
+            Files.write(SERVICE_FILE, serviceUnit(appPath).getBytes(StandardCharsets.UTF_8));
+            Files.setPosixFilePermissions(SERVICE_FILE, PosixFilePermissions.fromString("rw-r--r--"));
+        } catch (IOException e) {
+            System.out.println("Could not write the service: " + e);
+            return 4;
+        }
+        CurboxAdmin.runQuietly("systemctl", "daemon-reload");
+        if (CurboxAdmin.runQuietly("systemctl", "enable", SERVICE) != 0) return 4;
+        // Restart a running agent so it reads the new link.
+        return CurboxAdmin.runQuietly("systemctl", "restart", SERVICE) == 0 ? 0 : 5;
+    }
+
+    @Override
+    public void startAgentService() {
+        CurboxAdmin.runQuietly("systemctl", "start", SERVICE);
+    }
+
+    /**
+     * Only root may read the agent's folder; users may pass through it to the public folder
+     * and read that. The service's UMask keeps new files private.
+     */
+    @Override
+    public void secureAgentDir(Path agentDir, Path publicDir) {
+        try {
+            try (Stream<Path> children = Files.list(agentDir)) {
+                for (Path child : (Iterable<Path>) children::iterator) {
+                    if (child.equals(publicDir)) continue;
+                    setPrivate(child);
+                }
+            }
+            Files.setPosixFilePermissions(agentDir, PosixFilePermissions.fromString("rwx--x--x"));
+            Files.createDirectories(publicDir);
+            Files.setPosixFilePermissions(publicDir, PosixFilePermissions.fromString("rwxr-xr-x"));
+        } catch (IOException e) {
+            System.out.println("Could not lock the agent folder: " + e);
+        }
+    }
+
+    static void setPrivate(Path path) throws IOException {
+        if (Files.isDirectory(path)) {
+            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwx------"));
+            try (Stream<Path> children = Files.list(path)) {
+                for (Path child : (Iterable<Path>) children::iterator) setPrivate(child);
+            }
+        } else {
+            Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rw-------"));
+        }
+    }
+
+    @Override
+    public void makeReadable(Path file) {
+        try {
+            Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+        } catch (IOException | UnsupportedOperationException e) {
+            System.out.println("Could not share " + file + ": " + e);
+        }
+    }
+
+    static String autostartEntry(String appPath) {
+        return "[Desktop Entry]\n"
+            + "Type=Application\n"
+            + "Name=MBSI yordamchi\n"
+            + "Comment=O‘qituvchi xabarlari va foydalanish vaqti\n"
+            + "Exec=" + appPath + " --helper\n"
+            + "NoDisplay=true\n"
+            + "X-GNOME-Autostart-enabled=true\n";
+    }
+
+    /** The desktop starts the helper at every sign in; the .deb puts the same file in place. */
+    @Override
+    public void setUpHelper(String appPath) {
+        try {
+            String text = autostartEntry(appPath);
+            if (Files.exists(AUTOSTART_FILE) && new String(Files.readAllBytes(AUTOSTART_FILE), StandardCharsets.UTF_8).equals(text)) return;
+            Files.createDirectories(AUTOSTART_FILE.getParent());
+            Files.write(AUTOSTART_FILE, text.getBytes(StandardCharsets.UTF_8));
+            Files.setPosixFilePermissions(AUTOSTART_FILE, PosixFilePermissions.fromString("rw-r--r--"));
+        } catch (IOException e) {
+            System.out.println("Could not set up the helper: " + e);
+        }
+    }
+
+    /** Starts the helper in each desktop session; a second copy for a user ends on its own. */
+    @Override
+    public void startHelpers() {
+        String app = CurboxAdmin.APP_PATH;
+        if (app == null) return;
+        for (Map<String, String> s : desktopSessions()) {
+            String uid = s.getOrDefault("User", "");
+            if (!uid.matches("\\d+") || "0".equals(uid)) continue;
+            String runtime = "/run/user/" + uid;
+            List<String> cmd = new ArrayList<>(List.of("systemd-run", "--quiet", "--collect", "--uid=" + uid,
+                "--unit=mbsi-helper-" + uid + "-" + (System.currentTimeMillis() / 1000),
+                "--setenv=XDG_RUNTIME_DIR=" + runtime,
+                "--setenv=DBUS_SESSION_BUS_ADDRESS=unix:path=" + runtime + "/bus"));
+            String display = s.getOrDefault("Display", "");
+            if (!display.isEmpty()) cmd.add("--setenv=DISPLAY=" + display);
+            Path gdmAuth = Paths.get(runtime, "gdm", "Xauthority");
+            String home = s.getOrDefault("Home", "");
+            if (Files.exists(gdmAuth)) cmd.add("--setenv=XAUTHORITY=" + gdmAuth);
+            else if (!home.isEmpty()) cmd.add("--setenv=XAUTHORITY=" + home + "/.Xauthority");
+            if ("wayland".equals(s.get("Type"))) cmd.add("--setenv=WAYLAND_DISPLAY=wayland-0");
+            cmd.add(app);
+            cmd.add("--helper");
+            CurboxAdmin.runQuietly(cmd.toArray(new String[0]));
+        }
+    }
+
+    @Override
+    public Set<String> signedInUsers() {
+        Set<String> users = new TreeSet<>();
+        for (Map<String, String> s : desktopSessions()) users.add(PcUser.userKey(s.getOrDefault("Name", "")));
+        users.remove("");
+        return users;
+    }
+
+    /** loginctl's graphical sessions of real users, each as its properties. */
+    static List<Map<String, String>> desktopSessions() {
+        List<Map<String, String>> out = new ArrayList<>();
+        for (String id : sessionIds(run("loginctl", "list-sessions", "--no-legend"))) {
+            Map<String, String> s = properties(run("loginctl", "show-session", id,
+                "-p", "Name", "-p", "User", "-p", "Type", "-p", "Class", "-p", "State", "-p", "Display", "-p", "Remote"));
+            if (!isDesktop(s)) continue;
+            String home = run("getent", "passwd", s.getOrDefault("Name", ""));
+            String[] parts = home.trim().split(":");
+            if (parts.length >= 6) s.put("Home", parts[5]);
+            out.add(s);
+        }
+        return out;
+    }
+
+    static List<String> sessionIds(String listing) {
+        List<String> ids = new ArrayList<>();
+        for (String line : listing.split("\n")) {
+            String t = line.trim();
+            if (t.isEmpty()) continue;
+            String id = t.split("\\s+")[0];
+            if (id.matches("[A-Za-z0-9_-]{1,32}")) ids.add(id);
+        }
+        return ids;
+    }
+
+    static Map<String, String> properties(String text) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (String line : text.split("\n")) {
+            int eq = line.indexOf('=');
+            if (eq > 0) out.put(line.substring(0, eq).trim(), line.substring(eq + 1).trim());
+        }
+        return out;
+    }
+
+    /** A person at the screen: a user session on Xorg or Wayland that is not closing. */
+    static boolean isDesktop(Map<String, String> s) {
+        String type = s.getOrDefault("Type", "");
+        return "user".equals(s.get("Class")) && ("x11".equals(type) || "wayland".equals(type))
+            && !"closing".equals(s.get("State")) && !"yes".equals(s.get("Remote"));
+    }
+
+    static String run(String... command) {
+        try {
+            Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null && sb.length() < 100_000) sb.append(line).append('\n');
+            }
+            if (!p.waitFor(10, TimeUnit.SECONDS)) p.destroyForcibly();
+            return p.exitValue() == 0 ? sb.toString() : "";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    // ------------------------------------------------------------ helper side
+
+    @Override
+    public ProcessBuilder frontWindowReader() {
+        return new ProcessBuilder("sh", "-c", TRACKER_SCRIPT);
+    }
+
+    @Override
+    public String usageKey(String program) {
+        return blockKey(program);
+    }
+
+    @Override
+    public Set<String> idleFrontPrograms() {
+        return TRACK_SKIP;
+    }
+}

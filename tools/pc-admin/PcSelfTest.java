@@ -20,6 +20,7 @@ final class PcSelfTest {
         windowsNames();
         programList();
         userNames();
+        linuxParts();
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
@@ -76,6 +77,34 @@ final class PcSelfTest {
         check("user key keeps a plain name", PcUser.userKey("ali").equals("ali"));
         check("user key makes odd names safe", PcUser.userKey("Ali Valiyev").equals("ali_valiyev"));
         check("user key of nothing is empty", PcUser.userKey(null).isEmpty());
+    }
+
+    static void linuxParts() {
+        PcLinux l = PcLinux.INSTANCE;
+        String telegram = "[Desktop Entry]\nType=Application\nName=Telegram Desktop\nName[uz]=Telegram\nExec=/usr/bin/Telegram -- %u\n";
+        String[] e = PcLinux.desktopEntry(telegram);
+        check("desktop entry name and program", e != null && e[0].equals("Telegram Desktop") && l.blockKey(e[1]).equals("telegram"));
+        check("hidden desktop entry skipped", PcLinux.desktopEntry("[Desktop Entry]\nType=Application\nName=X\nExec=x\nNoDisplay=true\n") == null);
+        check("terminal entry skipped", PcLinux.desktopEntry("[Desktop Entry]\nType=Application\nName=Top\nExec=htop\nTerminal=true\n") == null);
+        check("action section ignored", PcLinux.desktopEntry("[Desktop Entry]\nType=Application\nName=Firefox\nExec=firefox %u\n[Desktop Action new]\nExec=other\n")[1].equals("firefox"));
+        check("env before program", PcLinux.execProgram("env BAMF_DESKTOP_FILE_HINT=/x.desktop /snap/bin/telegram-desktop -- %u").equals("telegram-desktop"));
+        check("flatpak command", PcLinux.execProgram("/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=telegram-desktop org.telegram.desktop").equals("telegram-desktop"));
+        check("flatpak app id", PcLinux.execProgram("/usr/bin/flatpak run org.mozilla.firefox @@u %u @@").equals("firefox"));
+        check("chrome launcher means chrome", l.blockKey("google-chrome-stable").equals("chrome"));
+        check("usr is admin installed", PcLinux.adminFolder("/usr/bin/firefox") && PcLinux.adminFolder("/snap/telegram-desktop/1/Telegram"));
+        check("home and usb are not", !PcLinux.adminFolder("/home/ali/game/run") && !PcLinux.adminFolder("/media/ali/USB/game")
+            && !PcLinux.adminFolder("/tmp/x") && !PcLinux.adminFolder("/usr/../home/ali/x"));
+        check("session ids", PcLinux.sessionIds("     2 1000 ali  seat0 tty2\nc1 120 gdm seat0 tty1\n").equals(Arrays.asList("2", "c1")));
+        Map<String, String> s = PcLinux.properties("Name=ali\nUser=1000\nType=x11\nClass=user\nState=active\nDisplay=:0\nRemote=no\n");
+        check("desktop session", PcLinux.isDesktop(s) && s.get("Display").equals(":0"));
+        s.put("Class", "greeter");
+        check("greeter is not a person", !PcLinux.isDesktop(s));
+        check("tty session is not a desktop", !PcLinux.isDesktop(PcLinux.properties("Name=ali\nType=tty\nClass=user\nState=active\n")));
+        check("os release name", PcLinux.osRelease("NAME=\"Ubuntu\"\nPRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\n").equals("Ubuntu 24.04.1 LTS"));
+        String unit = PcLinux.serviceUnit("/opt/mbsi/bin/mbsi");
+        check("service runs the agent privately", unit.contains("ExecStart=/opt/mbsi/bin/mbsi --agent") && unit.contains("UMask=0077") && unit.contains("Restart=always"));
+        check("linux hosts use LF", PcUser.hostsText("127.0.0.1 localhost\n", Arrays.asList("tiktok.com"), l.hostsNewline()).indexOf('\r') < 0);
+        check("mbsi itself is essential", l.essential().contains("mbsi") && CurboxAdmin.isEssentialApp("linux", "gnome-shell"));
     }
 
     static Map<String, Object> schedule(List<Integer> days, String start, String end) {

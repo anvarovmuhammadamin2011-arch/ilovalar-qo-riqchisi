@@ -547,6 +547,70 @@ final class PcUser {
     }
 
     /**
+     * "sudo mbsi --link" on Linux, or any computer without the setup window: asks for the
+     * server, login and password in the terminal, then installs the agent. 0 on success.
+     */
+    static int linkFromConsole() {
+        java.io.Console console = System.console();
+        if (console == null) {
+            System.out.println("Buni terminalda ishga tushiring: sudo mbsi --link");
+            return 2;
+        }
+        if (CurboxAdmin.APP_PATH == null) {
+            System.out.println("Avval MBSI ni o‘rnating (.deb paket), so‘ng: sudo mbsi --link");
+            return 2;
+        }
+        if (!"windows".equals(os().platform()) && !"root".equals(System.getProperty("user.name"))) {
+            System.out.println("Administrator huquqi kerak: sudo mbsi --link");
+            return 2;
+        }
+        System.out.println("MBSI: bu kompyuterni o‘qituvchi paneliga ulash");
+        String address = console.readLine("Server manzili [Enter: %s]: ", DEFAULT_SERVER_URL);
+        String username = console.readLine("Login: ");
+        char[] password = console.readPassword("Parol: ");
+        if (address == null || username == null || password == null) return 2;
+        String problem;
+        try {
+            problem = linkWithAdmin(address.trim(), username, new String(password));
+        } catch (IOException e) {
+            problem = "unreachable";
+        } finally {
+            java.util.Arrays.fill(password, ' ');
+        }
+        switch (problem) {
+            case "":
+                break;
+            case "wrong_login":
+                System.out.println("Login yoki parol noto‘g‘ri.");
+                return 3;
+            case "locked":
+                System.out.println("Juda ko‘p urinish. Bir necha daqiqadan keyin qayta urinib ko‘ring.");
+                return 3;
+            case "unreachable":
+                System.out.println("Serverga ulanib bo‘lmadi. Manzil va internetni tekshiring.");
+                return 3;
+            default:
+                System.out.println("Manzil, login va parolni to‘liq kiriting.");
+                return 3;
+        }
+        int code = installAgent(pendingFile().toString());
+        try {
+            Files.deleteIfExists(pendingFile());
+        } catch (IOException ignored) {
+            // written again at the next link
+        }
+        if (code != 0) {
+            System.out.println("Himoyani o‘rnatib bo‘lmadi (kod " + code + ").");
+            return code;
+        }
+        os().setUpHelper(CurboxAdmin.APP_PATH);
+        os().startHelpers();
+        System.out.println("Tayyor: kompyuter ulandi. U o‘qituvchi panelida ko‘rinadi.");
+        System.out.println("Ish stolida qayta kirgan foydalanuvchilarda yordamchi o‘zi ishga tushadi.");
+        return 0;
+    }
+
+    /**
      * Elevated: saves the link for the agent and registers it as a Windows task that
      * starts with the computer, then starts it. Returns 0 on success.
      */
@@ -729,6 +793,7 @@ final class PcUser {
         String key = CurboxAdmin.randomHex(24);
         Files.createDirectories(publicDir());
         writeAtomic(helperKeyFile(), key);
+        os().makeReadable(helperKeyFile());
         helperKey = key;
     }
 
@@ -737,6 +802,7 @@ final class PcUser {
             if (managed) {
                 Files.createDirectories(publicDir());
                 writeAtomic(managedMarker(), "1");
+                os().makeReadable(managedMarker());
             } else {
                 Files.deleteIfExists(managedMarker());
             }

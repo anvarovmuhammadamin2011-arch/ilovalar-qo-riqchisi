@@ -97,6 +97,29 @@ admin tray menu has "Change role". Test overrides: `CURBOX_PORT`,
 `CURBOX_AGENT_PORT`, `CURBOX_SETUP_PORT`, `CURBOX_DATA_DIR`, `CURBOX_AGENT_DIR`,
 `CURBOX_HOSTS_FILE`, `CURBOX_NO_WINDOW=1`.
 
+## Manage a Linux computer (Ubuntu, Debian)
+
+`bash build-linux.sh` on Linux (JDK 17+ with jpackage, `dpkg-deb`) makes
+`dist/mbsi_amd64.deb`. On the computer to manage:
+
+    sudo apt install ./mbsi_amd64.deb
+    sudo mbsi --link
+
+`--link` asks for the server address (Enter keeps the internet server), a login and
+its password, then runs the agent as the systemd service `mbsi-agent` (root,
+`Restart=always`). The agent keeps its link and usage in `/var/lib/mbsi`, readable
+only by root, writes its marked part of `/etc/hosts`, finds programs in the
+`.desktop` files of the system, snaps, flatpaks and every user, and matches running
+programs by the file name of `/proc/<pid>/exe`. The helper starts from
+`/etc/xdg/autostart/mbsi-helper.desktop` in each desktop session; the agent starts it
+again with `systemd-run` when it goes quiet.
+
+The window in front, idle time and live view need Xorg (`xprop`, `xprintidle` or
+GNOME's idle monitor). The package sets `WaylandEnable=false` in
+`/etc/gdm3/custom.conf` (kept as `custom.conf.mbsi-backup`); on desktops without
+Xorg the agent still blocks programs and websites. Removing the package lifts the
+blocks.
+
 ## Notes
 
 - Plain HTTP on the local network only. Do not expose port 8787 to the internet.

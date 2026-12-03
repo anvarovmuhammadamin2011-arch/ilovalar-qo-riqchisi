@@ -170,6 +170,11 @@ public class CurboxAdmin {
             System.exit(PcUser.reinstallAgent());
             return;
         }
+        // Linux, as root: link this computer from the terminal.
+        if (flags.contains("--link")) {
+            System.exit(PcUser.linkFromConsole());
+            return;
+        }
         // One time elevated step that registers the agent with Windows.
         int install = flags.indexOf("--install-agent");
         if (install >= 0) {
@@ -401,6 +406,11 @@ public class CurboxAdmin {
         if (override != null && !override.trim().isEmpty()) return Paths.get(override.trim());
         String appData = System.getenv("APPDATA");
         if (PACKAGED && appData != null) return Paths.get(appData, APP_NAME);
+        if (PACKAGED && !System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
+            // Linux: the user's own data folder, like other desktop apps.
+            String xdg = System.getenv("XDG_DATA_HOME");
+            return xdg != null && xdg.startsWith("/") ? Paths.get(xdg, "mbsi") : Paths.get(System.getProperty("user.home"), ".local", "share", "mbsi");
+        }
         return DIR;
     }
 
@@ -440,7 +450,12 @@ public class CurboxAdmin {
         try {
             Desktop.getDesktop().browse(URI.create(url));
         } catch (Exception e) {
-            System.out.println("Could not open a browser: " + e);
+            // Some Linux desktops have no browse support in Java; xdg-open opens the default browser.
+            try {
+                new ProcessBuilder("xdg-open", url).start();
+            } catch (IOException e2) {
+                System.out.println("Could not open a browser: " + e);
+            }
         }
     }
 
@@ -2691,20 +2706,11 @@ public class CurboxAdmin {
         "com.google.android.contacts", "com.samsung.android.contacts"
     );
 
-    /** Linux programs a block never touches: the desktop, sign in, sound and MBSI itself. */
-    static final Set<String> LINUX_ESSENTIAL = Set.of(
-        "mbsi", "java", "systemd", "dbus-daemon", "dbus-broker", "xorg", "xwayland", "gdm3", "gdm", "lightdm",
-        "gnome-shell", "gnome-session-binary", "gnome-settings-daemon", "nautilus", "xfce4-session", "xfwm4",
-        "xfce4-panel", "xfdesktop", "thunar", "cinnamon", "cinnamon-session", "nemo", "mate-session", "marco",
-        "mate-panel", "caja", "plasmashell", "kwin_x11", "kwin_wayland", "dolphin", "pipewire", "wireplumber",
-        "pulseaudio", "ibus-daemon", "polkitd", "networkmanager", "nm-applet", "sudo", "pkexec", "bash", "sh"
-    );
-
     /** Apps a block never touches: Android launcher, dialer, settings, keyboard, Curbox; Windows and Linux system programs. */
     static boolean isEssentialApp(String platform, String app) {
         String p = app.toLowerCase(Locale.ROOT);
         if ("windows".equals(platform)) return PcWindows.ESSENTIAL.contains(p);
-        if ("linux".equals(platform)) return LINUX_ESSENTIAL.contains(p);
+        if ("linux".equals(platform)) return PcLinux.ESSENTIAL.contains(p);
         return p.startsWith("neth.iecal.curbox") || ANDROID_ESSENTIAL.contains(p)
             || p.contains("launcher") || p.contains("inputmethod") || p.endsWith(".keyboard");
     }
