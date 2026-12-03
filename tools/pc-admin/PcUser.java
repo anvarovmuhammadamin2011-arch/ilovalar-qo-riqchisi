@@ -1193,12 +1193,23 @@ final class PcUser {
         if (CurboxAdmin.PACKAGED && !DRY_RUN) safely("lock folder", () -> os().secureAgentDir(agentDir(), publicDir()));
         agentStartedMs = System.currentTimeMillis();
         newHelperKey();
-        HttpServer server;
-        try {
-            server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), AGENT_PORT), 0);
-        } catch (BindException e) {
-            System.out.println("The agent is already running.");
-            return;
+        // A restart (new link, update) ends the old agent just before this one starts; its port
+        // can stay taken for a few seconds, so wait for it instead of quitting at once.
+        HttpServer server = null;
+        for (int tries = 0; server == null; tries++) {
+            try {
+                server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), AGENT_PORT), 0);
+            } catch (BindException e) {
+                if (tries >= 30) {
+                    System.out.println("The agent is already running.");
+                    return;
+                }
+                try {
+                    Thread.sleep(1000);
+                } catch (InterruptedException stop) {
+                    return;
+                }
+            }
         }
         server.createContext("/", PcUser::handleAgent);
         server.setExecutor(Executors.newCachedThreadPool());
@@ -1307,6 +1318,13 @@ final class PcUser {
             applyRules();
             syncState = "removed";
             System.out.println("Removed by the admin; blocks lifted.");
+            return;
+        }
+        if (r.code == 409) {
+            // The server no longer knows this key (for example after a second sign in elsewhere).
+            // The last rules keep working; the status page says what to do.
+            syncState = "unknown";
+            failedSyncs++;
             return;
         }
         Map<String, Object> parsed = r.code == 200 ? parseObject(r.body) : null;

@@ -206,6 +206,13 @@ public class CurboxAdmin {
             // The admin works on the website (mbsi-server); a computer is a user unless someone
             // picked the admin role on it on purpose. Old admin data alone no longer makes it one.
             String mode = PcUser.readMode();
+            // A computer whose protection agent is linked shows its status page, never the login
+            // form again: signing in again gives the server a new key and the agent's old one
+            // would stop working.
+            if (!PcUser.MODE_ADMIN.equals(mode) && PcUser.isManaged()) {
+                if (!PcUser.MODE_USER.equals(mode)) PcUser.writeMode(PcUser.MODE_USER);
+                mode = PcUser.MODE_USER;
+            }
             if (PcUser.MODE_USER.equals(mode)) {
                 if (!background) PcUser.openUserWindow();
                 return;

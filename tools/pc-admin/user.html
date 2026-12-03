@@ -238,6 +238,8 @@ const UZ = {
   "Only your admin can change these rules.": "Bu qoidalarni faqat admin o‘zgartira oladi.", "Like 192.168.1.94:8787": "Masalan 192.168.1.94:8787",
   "Six digit code": "Olti xonali kod", "Language": "Til",
   "I am the admin: open the admin website": "Men adminman: admin saytini ochish",
+  "Key not accepted": "Kalit qabul qilinmadi",
+  "The server does not accept this computer's key any more. The last rules still apply. Ask your admin to remove this computer in the admin panel, then open MBSI PC and sign in again.": "Server bu kompyuter kalitini endi qabul qilmayapti. Oxirgi qoidalar ishlayveradi. Admindan bu kompyuterni admin panelda olib tashlashni so‘rang, keyin MBSI PC ni ochib qayta kiring.",
   "Do you allow MBSI to protect this computer?": "MBSI shu kompyuterni himoya qilishiga ruxsat berasizmi?",
   "After you click Yes, Windows asks for permission too. Click Yes there as well.": "«Ha» ni bosganingizdan keyin Windows ham ruxsat so‘raydi. U yerda ham «Ha» (Yes / Да) ni bosing.",
   "Yes, I allow": "Ha, ruxsat beraman", "No, go back": "Yo‘q, orqaga",
@@ -458,7 +460,8 @@ function renderAgent(s) {
     offline: ["warn", "Offline", "The admin computer is out of reach. The last rules still apply."],
     removed: ["err", "Removed", "Your admin removed this computer, so its blocks are lifted. Open Curbox for PC from the Start menu to sign in again."],
     not_linked: ["err", "Not linked", "Open Curbox for PC from the Start menu to sign in."],
-    starting: ["warn", "Starting", "Checking with your admin."]
+    starting: ["warn", "Starting", "Checking with your admin."],
+    unknown: ["err", "Key not accepted", "The server does not accept this computer's key any more. The last rules still apply. Ask your admin to remove this computer in the admin panel, then open MBSI PC and sign in again."]
   };
   const [kind, label, text] = states[s.state] || states.starting;
   $("aChip").className = "chip " + kind;
