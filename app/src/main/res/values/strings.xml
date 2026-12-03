@@ -1504,6 +1504,12 @@
     <string name="protection_grant_all_yes">Allow</string>
     <string name="protection_grant_all_done">Everything is on. Your admin can manage this phone.</string>
     <string name="protection_grant_all_partly">Some permissions are still off. Tap Give permission to manage to try again.</string>
+    <string name="blocker_service_label">MBSI protection</string>
+    <string name="protection_restricted_title">Android needs one more step</string>
+    <string name="protection_restricted_body">MBSI was downloaded from a website, so Android does not let you turn on the MBSI service right away. Do this once:\n\n1. Tap «Try turning it on» and turn on the MBSI service. Android says «App was denied access»: tap Close.\n2. Come back here and tap «App settings».\n3. Tap ⋮ at the top right, choose «Allow restricted settings» and enter your PIN.\n4. Come back here: MBSI opens the service screen again, turn it on.</string>
+    <string name="protection_restricted_app_info">App settings</string>
+    <string name="protection_restricted_try">Try turning it on</string>
+    <string name="protection_restricted_later">Later</string>
     <string name="user_profile_uninstall">Uninstall MBSI</string>
     <string name="user_profile_uninstall_short">Needs the six digit code</string>
     <string name="admin_install_title">Ask the admin first</string>

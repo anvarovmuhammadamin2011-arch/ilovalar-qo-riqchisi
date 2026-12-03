@@ -1,0 +1,3 @@
+IMPROVEMENTS:
+• When Android blocks the MBSI service with "restricted settings", MBSI now shows the steps to allow it.
+• The Accessibility list names the service "MBSI protection".

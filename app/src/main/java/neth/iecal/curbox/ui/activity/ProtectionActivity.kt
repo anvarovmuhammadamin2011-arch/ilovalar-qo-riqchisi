@@ -265,18 +265,12 @@ class ProtectionActivity : AppCompatActivity(), FixedBrandColors {
                         startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
                     }
                 }
-                GrantStep.SERVICE -> {
-                    waitingForSettings = true
-                    PermissionUtils.openAccessibilityServiceScreen(this, AppBlockerService::class.java)
-                }
+                GrantStep.SERVICE -> openPastRestriction(next, ::openServiceScreen)
                 GrantStep.OVERLAY -> {
                     waitingForSettings = true
                     startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                 }
-                GrantStep.NOTIFICATION_ACCESS -> {
-                    waitingForSettings = true
-                    openNotificationAccess()
-                }
+                GrantStep.NOTIFICATION_ACCESS -> openPastRestriction(next, ::openNotificationAccess)
                 GrantStep.BATTERY -> {
                     waitingForSettings = true
                     startActivity(ServiceProtectionManager.ignoreBatteryOptimizationsIntent(this))
@@ -290,6 +284,43 @@ class ProtectionActivity : AppCompatActivity(), FixedBrandColors {
         }
     }
 
+    private fun openServiceScreen() = PermissionUtils.openAccessibilityServiceScreen(this, AppBlockerService::class.java)
+
+    /**
+     * Android 13+ refuses Accessibility and notification access to an app installed from a
+     * downloaded APK until "Allow restricted settings" is tapped in App info. When that is the
+     * case this explains the steps first, instead of leaving the student at Android's bare refusal.
+     * [step] is the "permission to manage" step in progress, or null for a single fix button.
+     */
+    private fun openPastRestriction(step: GrantStep?, open: () -> Unit) {
+        if (!PermissionUtils.isRestrictedSettingsBlocked(this)) {
+            if (step != null) waitingForSettings = true
+            open()
+            return
+        }
+        // Either button leads away and back; the step is then tried again, so once
+        // restricted settings are allowed the right screen opens by itself.
+        val leave = { go: () -> Unit ->
+            if (step != null) {
+                grantTried -= step
+                waitingForSettings = true
+            }
+            runCatching(go).onFailure {
+                waitingForSettings = false
+                if (step != null) continueGrantAll()
+            }
+            Unit
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.protection_restricted_title)
+            .setMessage(R.string.protection_restricted_body)
+            .setPositiveButton(R.string.protection_restricted_app_info) { _, _ -> leave { PermissionUtils.openAppInfo(this) } }
+            .setNeutralButton(R.string.protection_restricted_try) { _, _ -> leave(open) }
+            .setNegativeButton(R.string.protection_restricted_later) { _, _ -> if (step != null) continueGrantAll() }
+            .setOnCancelListener { if (step != null) continueGrantAll() }
+            .show()
+    }
+
     private fun deviceAdminIntent(): Intent =
         Intent(android.app.admin.DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
             .putExtra(android.app.admin.DevicePolicyManager.EXTRA_DEVICE_ADMIN, AntiUninstallManager.adminComponent(this))
@@ -299,7 +330,7 @@ class ProtectionActivity : AppCompatActivity(), FixedBrandColors {
 
     private fun items(): List<Item> {
         val serviceOn = isDone(GrantStep.SERVICE)
-        val openService = { PermissionUtils.openAccessibilityServiceScreen(this, AppBlockerService::class.java) }
+        val openService = { openPastRestriction(null, ::openServiceScreen) }
         val server = config.serverUrl.removePrefix("http://").removePrefix("https://")
         val adminSummary = when (reachable) {
             null -> getString(R.string.protection_item_admin_checking, server)
@@ -336,7 +367,7 @@ class ProtectionActivity : AppCompatActivity(), FixedBrandColors {
             Item(
                 R.drawable.ic_notifications_outline, getString(R.string.protection_item_notif_access),
                 getString(R.string.protection_item_notif_access_short), getString(R.string.protection_item_notif_access_long),
-                ready = isDone(GrantStep.NOTIFICATION_ACCESS), required = true, fix = ::openNotificationAccess
+                ready = isDone(GrantStep.NOTIFICATION_ACCESS), required = true, fix = { openPastRestriction(null, ::openNotificationAccess) }
             ),
             Item(
                 R.drawable.ic_notifications_outline, getString(R.string.protection_item_notifications),

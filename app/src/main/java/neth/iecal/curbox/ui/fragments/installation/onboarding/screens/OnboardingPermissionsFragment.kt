@@ -383,19 +383,7 @@ class OnboardingPermissionsFragment : Fragment() {
         val hasBlocker = neth.iecal.curbox.utils.PermissionUtils.isAccessibilityServiceEnabled(requireContext(), AppBlockerService::class.java)
         val hasShizuku = neth.iecal.curbox.utils.PermissionUtils.hasShizukuPermission()
 
-        val isNonSession = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                val info = requireContext().packageManager.getInstallSourceInfo(requireContext().packageName)
-                val initiatingPackage = info.initiatingPackageName
-                initiatingPackage != "com.android.vending" && initiatingPackage != "org.fdroid.fdroid"
-            } catch (e: Exception) {
-                false
-            }
-        } else {
-            false
-        }
-
-        val showRestrictedWarning = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasBlocker && isNonSession
+        val showRestrictedWarning = !hasBlocker && PermissionUtils.isRestrictedSettingsBlocked(requireContext())
         binding.restrictedSettingsWarning.visibility = if (showRestrictedWarning) View.VISIBLE else View.GONE
         
         if (neth.iecal.curbox.utils.PermissionUtils.isShizukuAvailable()) {
