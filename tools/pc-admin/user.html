@@ -110,11 +110,26 @@
     <div class="center" style="margin-top:14px"><button class="link" id="adminLink" type="button">I am the admin: open the admin website</button></div>
   </section>
 
+  <!-- Signed in: the person agrees first, then Windows asks -->
+  <section id="consent" class="hidden card center">
+    <h2>Do you allow MBSI to protect this computer?</h2>
+    <div class="muted" id="consentWho"></div>
+    <ul class="consent" style="text-align:left">
+      <li>Your admin can block programs and websites here.</li>
+      <li>Only your admin can remove this link.</li>
+    </ul>
+    <div class="muted">After you click Yes, Windows asks for permission too. Click Yes there as well.</div>
+    <div id="consentError" class="error"></div>
+    <button class="primary" id="consentYes">Yes, I allow</button>
+    <div class="center" style="margin-top:10px"><button class="link" id="consentNo" type="button">No, go back</button></div>
+  </section>
+
   <!-- Waiting for Windows permission, failure, done -->
   <section id="installing" class="hidden card center">
     <div class="spinner"></div>
     <h2>Almost done</h2>
     <div class="muted">Windows asks for permission now. Click Yes to finish.</div>
+    <div class="muted small">If you do not see it, click the flashing shield on the taskbar.</div>
   </section>
 
   <section id="installFailed" class="hidden">
@@ -213,7 +228,7 @@ const UZ = {
   "Only your admin can remove this link.": "Bu ulanishni faqat admin olib tashlay oladi.",
   "Windows asks you for permission once.": "Windows bir marta ruxsat so‘raydi.",
   "Sign in and protect this computer": "Kirish va kompyuterni himoyalash", "Almost done": "Deyarli tayyor",
-  "Windows asks for permission now. Click Yes to finish.": "Windows hozir ruxsat so‘raydi. Tugatish uchun Yes ni bosing.",
+  "Windows asks for permission now. Click Yes to finish.": "Windows hozir ruxsat so‘raydi. Tugatish uchun «Ha» (Yes / Да) ni bosing.",
   "Windows permission was not given, so protection is not on yet.": "Windows ruxsati berilmadi, shuning uchun himoya hali yoqilmagan.",
   "Try again": "Qayta urinish", "This computer is now protected": "Bu kompyuter endi himoyalangan", "Opening the status page.": "Holat sahifasi ochilmoqda.",
   "Managed by your admin": "Admin boshqaruvida", "This computer": "Bu kompyuter", "Admin computer": "Admin kompyuteri", "Last checked": "Oxirgi tekshiruv",
@@ -222,9 +237,14 @@ const UZ = {
   "A Windows administrator account can still stop Curbox for PC. Your admin sees this computer go offline when that happens.": "Windows administrator hisobi baribir Curbox for PC ni to‘xtata oladi. Shunda admin bu kompyuterni oflayn deb ko‘radi.",
   "Only your admin can change these rules.": "Bu qoidalarni faqat admin o‘zgartira oladi.", "Like 192.168.1.94:8787": "Masalan 192.168.1.94:8787",
   "Six digit code": "Olti xonali kod", "Language": "Til",
-  "I am the admin: open the admin website": "Men adminman: admin saytini ochish"
+  "I am the admin: open the admin website": "Men adminman: admin saytini ochish",
+  "Do you allow MBSI to protect this computer?": "MBSI shu kompyuterni himoya qilishiga ruxsat berasizmi?",
+  "After you click Yes, Windows asks for permission too. Click Yes there as well.": "«Ha» ni bosganingizdan keyin Windows ham ruxsat so‘raydi. U yerda ham «Ha» (Yes / Да) ni bosing.",
+  "Yes, I allow": "Ha, ruxsat beraman", "No, go back": "Yo‘q, orqaga",
+  "If you do not see it, click the flashing shield on the taskbar.": "Ko‘rinmasa, pastdagi vazifalar panelida miltillayotgan qalqon belgisini bosing."
 };
 const UZ_PATTERNS = [
+  [/^Signed in as (.+)\.$/, "$1 sifatida kirildi."],
   [/^That code is not right\. Tries left: (\d+)\.$/, "Kod noto‘g‘ri. Qolgan urinishlar: $1."],
   [/^Too many wrong tries\. Wait (\d+) minutes and try again\.$/, "Juda ko‘p noto‘g‘ri urinish. $1 daqiqa kutib qayta urinib ko‘ring."]
 ];
@@ -297,7 +317,7 @@ async function call(path, body) {
 function show(id) {
   if (current === id) return;
   current = id;
-  for (const s of ["choose", "signin", "installing", "installFailed", "done", "agent"]) {
+  for (const s of ["choose", "signin", "consent", "installing", "installFailed", "done", "agent"]) {
     $(s).classList.toggle("hidden", s !== id);
   }
 }
@@ -315,10 +335,13 @@ async function refresh() {
   if (state.screen === "agent") { renderAgent(state); return; }
   agentUrl = state.agentUrl || agentUrl;
   adminUrl = state.adminUrl || adminUrl;
+  $("consentWho").textContent = signedInAs ? "Signed in as " + signedInAs + "." : "";
   switch (state.status) {
     case "choose": show("choose"); break;
-    case "signin":
     case "install":
+      show("consent");
+      break;
+    case "signin":
       if (current !== "signin") {
         $("address").value = $("address").value || state.address || "";
         // The internet server is used unless another address was typed before.
@@ -382,12 +405,8 @@ async function signIn() {
   });
   if (status === 200) {
     $("password").value = "";
-    const install = await call("/local/install", {});
-    if (install.status !== 200) {
-      $("signinError").textContent = install.data.error === "not_installed"
-        ? "Open the installed Curbox for PC to protect this computer."
-        : "Could not start the protection. Try again.";
-    }
+    signedInAs = $("username").value.trim();
+    // Nothing changes yet: the next screen asks first, then Windows asks.
   } else {
     const messages = {
       bad_address: "Check the server address.",
@@ -410,6 +429,21 @@ $("otherServerBtn").onclick = () => {
 };
 $("password").onkeydown = (e) => { if (e.key === "Enter") signIn(); };
 $("retryBtn").onclick = async () => { await call("/local/install", {}); refresh(); };
+
+let signedInAs = "";
+$("consentYes").onclick = async () => {
+  $("consentYes").disabled = true;
+  $("consentError").textContent = "";
+  const install = await call("/local/install", {});
+  $("consentYes").disabled = false;
+  if (install.status !== 200) {
+    $("consentError").textContent = install.data.error === "not_installed"
+      ? "Open the installed Curbox for PC to protect this computer."
+      : "Could not start the protection. Try again.";
+  }
+  refresh();
+};
+$("consentNo").onclick = async () => { await call("/local/cancel", {}); refresh(); };
 
 function renderAgent(s) {
   show("agent");

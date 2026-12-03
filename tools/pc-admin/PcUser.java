@@ -399,6 +399,14 @@ final class PcUser {
                     case "/local/install":
                         setupInstall(ex);
                         return;
+                    case "/local/cancel":
+                        // "No" on the consent screen: the sign in is forgotten, nothing was installed.
+                        if (!"installing".equals(setupStatus)) {
+                            Files.deleteIfExists(pendingFile());
+                            setupStatus = "signin";
+                        }
+                        CurboxAdmin.sendJson(ex, 200, CurboxAdmin.ok());
+                        return;
                     default:
                         break;
                 }

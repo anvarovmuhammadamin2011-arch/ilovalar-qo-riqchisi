@@ -4,11 +4,13 @@
 // needs this: students have no rights there, and the SYSTEM agent runs only trusted files. build-windows.ps1 compiles it with the C# compiler
 // that ships with Windows and embeds the app folder as app.zip.
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Security.Principal;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -40,10 +42,27 @@ static class MbsiInstaller
     // install, so a USB drive sets up a whole classroom with no typing.
     const string LinkFileName = "mbsi-link.txt";
     static string linkFile;
+    // Started again by this installer with admin rights after the person said yes.
+    const string ElevatedFlag = "--elevated";
+    static bool elevated;
+
+    static bool IsAdmin()
+    {
+        try
+        {
+            return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
 
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
+        elevated = IsAdmin();
+        bool afterYes = elevated && Array.IndexOf(args, ElevatedFlag) >= 0;
         linkFile = FindLinkFile(Path.GetDirectoryName(Application.ExecutablePath));
 
         Application.EnableVisualStyles();
@@ -84,13 +103,14 @@ static class MbsiInstaller
         status.Location = new Point(26, 146);
 
         main = new Button();
-        main.Text = "Oʻrnatish";
+        // The person agrees here first; Windows asks for admin rights only after that.
+        main.Text = elevated ? "Oʻrnatish" : "Ha, roziman";
         main.Size = new Size(130, 36);
         main.Location = new Point(324, 196);
         main.Click += OnMain;
 
         close = new Button();
-        close.Text = "Bekor qilish";
+        close.Text = elevated ? "Bekor qilish" : "Yoʻq";
         close.Size = new Size(130, 36);
         close.Location = new Point(184, 196);
         close.Click += delegate { form.Close(); };
@@ -99,9 +119,14 @@ static class MbsiInstaller
         {
             about.Text = "Ulash fayli topildi (" + Path.GetFileName(linkFile) + ").\n"
                 + "Dastur oʻrnatiladi va kompyuter oʻqituvchi paneliga oʻzi ulanadi.";
-            // Nothing to choose: start right away.
-            form.Shown += delegate { OnMain(main, EventArgs.Empty); };
         }
+        if (!elevated)
+        {
+            status.Text = "MBSI PC ni shu kompyuterga oʻrnatishga rozimisiz?\n"
+                + "«Ha» dan keyin Windows ham ruxsat soʻraydi: u yerda ham «Ha» ni bosing.";
+        }
+        // The person already said yes in the first window: go on without asking again.
+        if (afterYes) form.Shown += delegate { OnMain(main, EventArgs.Empty); };
 
         form.Controls.AddRange(new Control[] { title, about, bar, status, main, close });
         form.AcceptButton = main;
@@ -143,6 +168,11 @@ static class MbsiInstaller
             form.Close();
             return;
         }
+        if (!elevated)
+        {
+            AskWindows();
+            return;
+        }
         main.Enabled = false;
         close.Enabled = false;
         bar.Visible = true;
@@ -151,6 +181,27 @@ static class MbsiInstaller
         Thread worker = new Thread(Install);
         worker.IsBackground = true;
         worker.Start();
+    }
+
+    /** After "Ha, roziman": the same installer again with admin rights; Windows asks now. */
+    static void AskWindows()
+    {
+        try
+        {
+            ProcessStartInfo info = new ProcessStartInfo(Application.ExecutablePath, ElevatedFlag);
+            info.UseShellExecute = true;
+            info.Verb = "runas";
+            info.WorkingDirectory = Path.GetDirectoryName(Application.ExecutablePath);
+            Process.Start(info);
+            form.Close();
+        }
+        catch (Win32Exception ex)
+        {
+            status.ForeColor = Color.FromArgb(180, 30, 30);
+            status.Text = ex.NativeErrorCode == 1223
+                ? "Windows ruxsati berilmadi. Oʻrnatish uchun yana «Ha, roziman» ni bosing\nva Windows soʻraganda «Ha» ni tanlang."
+                : "Windows ruxsatini soʻrab boʻlmadi: " + ex.Message;
+        }
     }
 
     static void Install()
