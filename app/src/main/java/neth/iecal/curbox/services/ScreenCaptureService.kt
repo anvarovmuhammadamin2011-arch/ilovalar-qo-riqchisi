@@ -35,10 +35,11 @@ import neth.iecal.curbox.utils.DataStoreManager
 import java.io.ByteArrayOutputStream
 
 /**
- * Captures the screen as periodic JPEG frames (~1 per 1.5s) and uploads them to the admin
- * server while the admin has live view on. A foreground service with a visible, ongoing
- * notification so the user always knows the screen is being viewed. Stopped by
- * [AdminLinkBlocker] when live view is turned off.
+ * Screen view for the admin. Android asks the user once ("Start recording?") after setup or a
+ * restart; the session then stays ready in the background, so the admin's Live view does not
+ * ask again. Frames (~1 per 1.5s) are captured and uploaded only while the admin has Live view
+ * on ([streaming]). A foreground service with a visible, ongoing notification the whole time,
+ * so the user always knows the screen can be viewed.
  */
 class ScreenCaptureService : Service() {
 
@@ -103,10 +104,12 @@ class ScreenCaptureService : Service() {
         height = ((metrics.heightPixels * scale).toInt().coerceAtLeast(2) / 2) * 2
 
         imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        // One virtual display per session (Android 14 allows no second one); without a surface
+        // while nobody watches, so nothing is drawn for it.
         virtualDisplay = mp.createVirtualDisplay(
             "mbsi-capture", width, height, dpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            imageReader!!.surface, null, null
+            if (streaming) imageReader!!.surface else null, null, null
         )
         active = true
         loop()
@@ -116,8 +119,22 @@ class ScreenCaptureService : Service() {
         captureJob?.cancel()
         captureJob = scope.launch {
             val store = DataStoreManager(applicationContext)
+            var attached = streaming
+            var shownStreaming: Boolean? = null
             while (isActive) {
                 delay(INTERVAL_MS)
+                val on = streaming
+                if (on != attached) {
+                    runCatching { virtualDisplay?.surface = if (on) imageReader?.surface else null }
+                    attached = on
+                }
+                if (on != shownStreaming) {
+                    shownStreaming = on
+                    runCatching {
+                        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification())
+                    }
+                }
+                if (!on) continue
                 val config = store.settings.first().adminLinkConfig
                 if (!config.isLinked() || config.deviceToken.isEmpty()) continue
                 val jpeg = captureJpeg() ?: continue
@@ -162,9 +179,10 @@ class ScreenCaptureService : Service() {
                 NotificationChannel(CHANNEL_ID, getString(R.string.live_view_notif_channel), NotificationManager.IMPORTANCE_LOW)
             )
         }
+        val watching = streaming
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle(getString(R.string.live_view_notif_title))
-            .setContentText(getString(R.string.live_view_notif_text))
+            .setContentTitle(getString(if (watching) R.string.live_view_notif_title else R.string.live_view_notif_ready_title))
+            .setContentText(getString(if (watching) R.string.live_view_notif_text else R.string.live_view_notif_ready_text))
             .setSmallIcon(R.drawable.ic_admin_shield)
             .setOngoing(true)
             .build()
@@ -189,6 +207,10 @@ class ScreenCaptureService : Service() {
         private const val TARGET_MAX_DIM = 720
         private const val JPEG_QUALITY = 45
         private const val INTERVAL_MS = 1500L
+
+        /** The admin has Live view on: capture and upload frames. Off: the session only waits. */
+        @Volatile
+        var streaming = false
 
         /** True while a capture session is running, so the gate does not re-ask for consent. */
         @Volatile

@@ -353,4 +353,6 @@
     <string name="admin_install_sent">Soʻrov adminga yuborildi. Admin ruxsat bersa, xabar keladi va 30 daqiqa ichida oʻrnatishingiz mumkin.</string>
     <string name="admin_install_too_many">Javob kutayotgan soʻrovlaringiz koʻp. Admin javobini kuting.</string>
     <string name="admin_install_send_again">Qayta yuborish</string>
+    <string name="live_view_notif_ready_title">Ekranni koʻrish tayyor</string>
+    <string name="live_view_notif_ready_text">Admin kerak boʻlganda bu ekranni koʻra oladi. Koʻrayotganida shu yerda yoziladi.</string>
 </resources>

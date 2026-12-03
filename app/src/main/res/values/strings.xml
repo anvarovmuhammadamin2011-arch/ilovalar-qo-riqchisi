@@ -1513,4 +1513,6 @@
     <string name="admin_install_sent">Request sent. When the admin says yes, a message comes and you can install it within 30 minutes.</string>
     <string name="admin_install_too_many">You already have many requests waiting. Wait for the admin’s answer.</string>
     <string name="admin_install_send_again">Send again</string>
+    <string name="live_view_notif_ready_title">Screen view is ready</string>
+    <string name="live_view_notif_ready_text">Your admin can view this screen when needed. You will see when they do.</string>
 </resources>

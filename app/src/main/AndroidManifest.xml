@@ -220,10 +220,12 @@
             </intent-filter>
         </activity>
 
-        <!-- Live screen view: captures the screen as JPEG frames for the admin. -->
+        <!-- Live screen view: captures the screen as JPEG frames for the admin.
+             Runs in the blocker's process: the admin sync there switches streaming on and off. -->
         <service
             android:name=".services.ScreenCaptureService"
             android:exported="false"
+            android:process=":app_blocker_service"
             android:foregroundServiceType="mediaProjection" />
 
         <activity

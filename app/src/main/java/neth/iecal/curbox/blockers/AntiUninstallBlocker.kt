@@ -69,6 +69,14 @@ class AntiUninstallBlocker : BaseBlocker() {
             "останов", "отключ", "очистить",
             "to'xtat", "toʻxtat", "to‘xtat", "faolsiz", "tozalash"
         )
+        private const val STORE_SCAN_INTERVAL_MS = 400L
+        // A store page that is downloading or installing an app.
+        private val PROGRESS_WORDS = listOf(
+            "pending", "ожидание", "kutilmoqda", "installing", "установка", "rnatilmoqda",
+            "downloading", "скачивание", "загрузка", "yuklab olinmoqda", "yuklanmoqda"
+        )
+        // The button that stops that download.
+        private val CANCEL_WORDS = listOf("Cancel", "Отмена", "Отменить", "Bekor qilish", "Bekor")
         // App stores, where an Install button is pressed.
         private val STORE_PACKAGES = setOf(
             "com.android.vending", "com.huawei.appmarket", "com.xiaomi.mipicks", "com.xiaomi.market",
@@ -81,7 +89,8 @@ class AntiUninstallBlocker : BaseBlocker() {
         private val NOT_APP_NAME = listOf(
             "install", "установить", "rnatish", "open", "открыть", "update", "обновить", "uninstall", "удалить",
             "contains ads", "реклама", "in-app", "покупк", "rated", "reviews", "отзыв", "downloads", "скачиван",
-            "google play", "play market", "app info", "about this app", "search", "поиск"
+            "google play", "play market", "app info", "about this app", "search", "поиск",
+            "cancel", "отмен", "bekor", "pending", "ожидание", "kutilmoqda", "%", "verified", "проверено"
         )
         // The confirm button of Android's uninstall question.
         private val CONFIRM_WORDS = listOf("OK", "Uninstall", "Удалить", "O'chirish", "Oʻchirish", "O‘chirish")
@@ -383,22 +392,25 @@ class AntiUninstallBlocker : BaseBlocker() {
     private fun installAttempt(event: AccessibilityEvent, pkg: String): String? {
         val type = event.eventType
         if (pkg in STORE_PACKAGES) {
+            if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                return storeDownloadStarted(pkg)
+            }
             if (type != AccessibilityEvent.TYPE_VIEW_CLICKED) return null
             var clicked = buildString {
                 event.text?.forEach { append(it).append(' ') }
                 event.contentDescription?.let { append(it) }
             }.trim()
-            if (clicked.isEmpty()) {
-                val source = event.source
-                if (source != null) {
-                    try {
-                        clicked = (source.text ?: source.contentDescription)?.toString()?.trim().orEmpty()
-                    } finally {
-                        NodeFinder.recycle(source)
-                    }
+            val parts = mutableListOf(clicked)
+            val source = event.source
+            if (source != null) {
+                try {
+                    // Compose buttons keep their text on a child node.
+                    collectTexts(source, parts, depth = 0)
+                } finally {
+                    NodeFinder.recycle(source)
                 }
             }
-            if (INSTALL_WORDS.none { clicked.equals(it, ignoreCase = true) }) return null
+            if (parts.none { part -> INSTALL_WORDS.any { part.trim().equals(it, ignoreCase = true) } }) return null
             val root = service.rootInActiveWindow ?: return ""
             try {
                 if (hasCurboxLabel(root)) return null
@@ -431,6 +443,72 @@ class AntiUninstallBlocker : BaseBlocker() {
         } finally {
             NodeFinder.recycle(root)
         }
+    }
+
+    private fun collectTexts(node: AccessibilityNodeInfo, out: MutableList<String>, depth: Int) {
+        if (out.size > 12) return
+        node.text?.toString()?.let { out.add(it) }
+        node.contentDescription?.toString()?.let { out.add(it) }
+        if (depth >= 3) return
+        for (i in 0 until node.childCount) node.getChild(i)?.let { collectTexts(it, out, depth + 1) }
+    }
+
+    /**
+     * A store page that started downloading a new app (the Install tap was not reported, as in
+     * Play Store): taps its Cancel button and returns the app name. Updates of apps already on
+     * the phone go on.
+     */
+    private fun storeDownloadStarted(pkg: String): String? {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastInstallScan < STORE_SCAN_INTERVAL_MS) return null
+        lastInstallScan = now
+        val root = service.rootInActiveWindow ?: return null
+        try {
+            val texts = mutableListOf<String>()
+            collectAllTexts(root, texts)
+            val lower = texts.map { it.lowercase(Locale.ROOT) }
+            val downloading = lower.any { t -> PROGRESS_WORDS.any { t.contains(it) } } ||
+                lower.any { t -> t.contains("%") && (t.contains("mb") || t.contains("мб") || t.contains("kb") || t.contains("кб")) }
+            if (!downloading) return null
+            val cancel = CANCEL_WORDS.firstNotNullOfOrNull { word ->
+                root.findAccessibilityNodeInfosByText(word)?.firstOrNull { node ->
+                    val t = (node.text ?: node.contentDescription)?.toString()?.trim().orEmpty()
+                    t.equals(word, ignoreCase = true)
+                }
+            } ?: return null
+            if (hasCurboxLabel(root)) return null
+            val name = guessAppName(root).orEmpty()
+            if (name.isNotEmpty() && name in installedLabels()) return null
+            var target: AccessibilityNodeInfo? = cancel
+            while (target != null && !target.isClickable) target = target.parent
+            (target ?: cancel).performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            return name
+        } finally {
+            NodeFinder.recycle(root)
+        }
+    }
+
+    private fun collectAllTexts(node: AccessibilityNodeInfo, out: MutableList<String>) {
+        if (out.size > 200) return
+        node.text?.toString()?.let { out.add(it) }
+        node.contentDescription?.toString()?.let { out.add(it) }
+        for (i in 0 until node.childCount) node.getChild(i)?.let { collectAllTexts(it, out) }
+    }
+
+    private var labelsCache: Set<String> = emptySet()
+    private var labelsAt = 0L
+
+    /** Names of the apps already on the phone, refreshed at most once a minute. */
+    private fun installedLabels(): Set<String> {
+        val now = SystemClock.uptimeMillis()
+        if (labelsCache.isEmpty() || now - labelsAt > 60_000L) {
+            labelsAt = now
+            val pm = service.packageManager
+            labelsCache = runCatching {
+                pm.getInstalledApplications(0).map { pm.getApplicationLabel(it).toString() }.toSet()
+            }.getOrDefault(emptySet())
+        }
+        return labelsCache
     }
 
     /** The first short text on screen that looks like an app's name. */

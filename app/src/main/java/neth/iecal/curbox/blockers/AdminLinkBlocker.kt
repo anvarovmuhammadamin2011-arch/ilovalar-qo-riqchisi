@@ -69,6 +69,8 @@ class AdminLinkBlocker : BaseBlocker() {
         const val INTENT_ACTION_REFRESH_ADMIN_LINK = "neth.iecal.curbox.refresh.admin_link"
         private const val TAG = "AdminLink"
         private const val SYNC_INTERVAL_MS = 10_000L
+        // Shortest gap between two screen-capture questions to the user.
+        private const val CAPTURE_ASK_GAP_MS = 90_000L
         private const val APPS_REPORT_INTERVAL_MS = 5 * 60_000L
         private const val SITE_BLOCK_COOLDOWN_MS = 1500L
         private const val SYNC_TIME_SAVE_MS = 60_000L
@@ -318,9 +320,24 @@ class AdminLinkBlocker : BaseBlocker() {
         true
     }
 
+    private var packageSequence = -1
+
+    /** True when an app was installed, updated or removed since the last call. */
+    private fun packagesChanged(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 26) return false
+        return runCatching {
+            val changed = service.packageManager.getChangedPackages(maxOf(packageSequence, 0))
+            val first = packageSequence < 0
+            if (changed != null) packageSequence = changed.sequenceNumber
+            !first && changed != null && changed.packageNames.isNotEmpty()
+        }.getOrDefault(false)
+    }
+
     private suspend fun syncOnce(current: AdminLinkConfig) {
         val now = System.currentTimeMillis()
-        val includeApps = now - lastAppsReportMs >= APPS_REPORT_INTERVAL_MS
+        // An app installed or removed since the last sync is reported at once, so the admin
+        // hears of a new app (and it is held for approval) within seconds, not minutes.
+        val includeApps = now - lastAppsReportMs >= APPS_REPORT_INTERVAL_MS || packagesChanged()
         val body = JSONObject()
             .put("deviceName", current.deviceName)
             .put("appVersion", BuildConfig.VERSION_NAME)
@@ -426,6 +443,8 @@ class AdminLinkBlocker : BaseBlocker() {
                 DeviceOwnerHelper.releaseManagement(service)
                 releaseAdminUninstallProtection()
                 ownerChecked = false
+                neth.iecal.curbox.services.ScreenCaptureService.streaming = false
+                neth.iecal.curbox.services.ScreenCaptureService.stop(service)
                 // The server says 401 only to a phone the admin really removed (an unknown
                 // token gets 409), so MBSI removes itself from the phone too.
                 if (current.isLinked()) neth.iecal.curbox.utils.SelfUninstall.start(service)
@@ -440,13 +459,24 @@ class AdminLinkBlocker : BaseBlocker() {
      */
     /** Starts/stops live screen capture to match the admin's live-view switch. */
     private fun applyLiveView(on: Boolean) {
-        if (on && !neth.iecal.curbox.services.ScreenCaptureService.active) {
-            val intent = Intent(service, neth.iecal.curbox.ui.activity.ScreenCaptureConsentActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { service.startActivity(intent) }
-        } else if (!on && neth.iecal.curbox.services.ScreenCaptureService.active) {
-            neth.iecal.curbox.services.ScreenCaptureService.stop(service)
-        }
+        neth.iecal.curbox.services.ScreenCaptureService.streaming = on
+        if (neth.iecal.curbox.services.ScreenCaptureService.active) return
+        // No session yet: ask once per phone start (so the admin's Live view later needs no
+        // question), or right away when the admin turns Live view on.
+        val bootedAt = System.currentTimeMillis() - android.os.SystemClock.elapsedRealtime()
+        val askedAt = messagePrefs.getLong("captureAskedBoot", 0L)
+        val askedThisBoot = kotlin.math.abs(askedAt - bootedAt) < 120_000L
+        if (!on && askedThisBoot) return
+        // One question at a time: the sync runs every few seconds, the answer may take longer.
+        val lastAsk = messagePrefs.getLong("captureAskedAt", 0L)
+        if (System.currentTimeMillis() - lastAsk in 0..CAPTURE_ASK_GAP_MS) return
+        messagePrefs.edit()
+            .putLong("captureAskedBoot", bootedAt)
+            .putLong("captureAskedAt", System.currentTimeMillis())
+            .apply()
+        val intent = Intent(service, neth.iecal.curbox.ui.activity.ScreenCaptureConsentActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { service.startActivity(intent) }
     }
 
     private fun handleMessages(current: AdminLinkConfig, array: JSONArray?) {
