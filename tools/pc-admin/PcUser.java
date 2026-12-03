@@ -1180,8 +1180,9 @@ final class PcUser {
         Files.createDirectories(agentDir());
         Files.createDirectories(usageDir());
         Files.createDirectories(publicDir());
-        if (CurboxAdmin.PACKAGED && !DRY_RUN) os().secureAgentDir(agentDir(), publicDir());
         if (CurboxAdmin.PACKAGED) CurboxAdmin.redirectLogs(agentDir(), "curbox-agent.log");
+        // A failure here must not stop protection; it is only written to the log.
+        if (CurboxAdmin.PACKAGED && !DRY_RUN) safely("lock folder", () -> os().secureAgentDir(agentDir(), publicDir()));
         agentStartedMs = System.currentTimeMillis();
         newHelperKey();
         HttpServer server;

@@ -325,7 +325,8 @@ final class PcWindows implements PcOs {
      */
     @Override
     public void secureAgentDir(Path agentDir, Path publicDir) {
-        CurboxAdmin.runQuietly("icacls", agentDir.resolve("*").toString(), "/reset", "/T", "/C", "/Q");
+        // "*" is for icacls, not a file name: Path.resolve("*") throws on Windows.
+        CurboxAdmin.runQuietly("icacls", agentDir.toString() + "\\*", "/reset", "/T", "/C", "/Q");
         CurboxAdmin.runQuietly("icacls", agentDir.toString(), "/inheritance:r", "/grant:r",
             SID_SYSTEM + ":(OI)(CI)F", SID_ADMINS + ":(OI)(CI)F", "/Q");
         CurboxAdmin.runQuietly("icacls", publicDir.toString(), "/grant", SID_USERS + ":(OI)(CI)RX", "/Q");
