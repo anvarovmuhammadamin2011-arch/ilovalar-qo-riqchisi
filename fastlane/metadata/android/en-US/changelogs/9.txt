@@ -1,0 +1,2 @@
+IMPROVEMENTS:
+• The protection screen no longer shows the server address; it only says whether the admin is connected.

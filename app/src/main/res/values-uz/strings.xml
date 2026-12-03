@@ -125,10 +125,10 @@
     <string name="admin_link_welcome_back">Xush kelibsiz, %1$s</string>
     <string name="admin_link_desc_again">Davom etish uchun parolingizni yozing.</string>
     <string name="admin_link_remember">Loginni eslab qolish</string>
-    <string name="admin_link_checking">Kompyuter qidirilmoqda</string>
-    <string name="admin_link_found">Server topildi</string>
-    <string name="admin_link_not_found">Server topilmadi</string>
-    <string name="admin_link_not_found_help">Manzilni va internet yoqilganini tekshiring.</string>
+    <string name="admin_link_checking">Ulanish tekshirilmoqda</string>
+    <string name="admin_link_found">Kirishga tayyor</string>
+    <string name="admin_link_not_found">Ulanish yoʻq</string>
+    <string name="admin_link_not_found_help">Internet yoqilganini tekshiring.</string>
     <string name="admin_link_signing_in">Kirilmoqda</string>
     <string name="admin_link_need_username">Loginingizni yozing</string>
     <string name="admin_link_need_password">Parolingizni yozing</string>

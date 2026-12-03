@@ -97,7 +97,8 @@ class AdminLinkActivity : AppCompatActivity(), FixedBrandColors {
                 v.animate().alpha(1f).translationY(0f).setStartDelay(80L * i).setDuration(320L).start()
             }
         }
-        binding.btnOtherServer.setOnClickListener { showAddressField() }
+        // People on the phone never see or pick the server: the built in one is used.
+        binding.btnOtherServer.visibility = View.GONE
         binding.inputPassword.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) {
                 onSignInClicked()
@@ -156,11 +157,6 @@ class AdminLinkActivity : AppCompatActivity(), FixedBrandColors {
             android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID)
         }.getOrNull()
         return if (androidId.isNullOrBlank() || androidId == "9774d56d682e549c") UUID.randomUUID().toString() else "a-$androidId"
-    }
-
-    private fun showAddressField() {
-        binding.inputLayoutAddress.visibility = View.VISIBLE
-        binding.btnOtherServer.visibility = View.GONE
     }
 
     private fun serverUrl(): String {

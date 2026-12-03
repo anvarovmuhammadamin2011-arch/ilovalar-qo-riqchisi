@@ -143,10 +143,10 @@
     <string name="admin_link_welcome_back">Welcome back, %1$s</string>
     <string name="admin_link_desc_again">Type your password to continue.</string>
     <string name="admin_link_remember">Remember username</string>
-    <string name="admin_link_checking">Looking for the computer</string>
-    <string name="admin_link_found">Server found</string>
-    <string name="admin_link_not_found">Server not found</string>
-    <string name="admin_link_not_found_help">Check the address and that the internet is on.</string>
+    <string name="admin_link_checking">Checking the connection</string>
+    <string name="admin_link_found">Ready to sign in</string>
+    <string name="admin_link_not_found">No connection</string>
+    <string name="admin_link_not_found_help">Check that the internet is on.</string>
     <string name="admin_link_signing_in">Signing in</string>
     <string name="admin_link_need_username">Type your login</string>
     <string name="admin_link_need_password">Type your password</string>
