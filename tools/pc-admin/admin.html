@@ -815,6 +815,7 @@ function button(text, className, iconName, onClick) {
 // English is written in the code. Uzbek comes from this dictionary: whole texts first,
 // then patterns for texts with names or numbers. Pages are translated as they are drawn.
 const UZ = {
+  "Newest app:": "Eng yangi ilova:",
   "When a device reaches its limit, everything except calls, emergency calls, alarms and settings is blocked until midnight.": "Qurilma limitga yetganda qo‘ng‘iroq, favqulodda chaqiruv, budilnik va sozlamalardan boshqa hamma narsa yarim tungacha bloklanadi.",
   "Limits for everyone": "Hamma uchun limitlar",
   "School days (Mon–Fri)": "O‘qish kunlari (Du–Ju)",
@@ -1864,9 +1865,10 @@ function appQr(address) {
     wrap.appendChild(el("p", "small muted", "To share the phone app by QR code, put mbsi.apk next to the data file (see Settings, This computer)."));
     return wrap;
   }
-  const url = (/^https?:\/\//.test(address) ? address : "http://" + address) + "/download/mbsi.apk";
+  const version = overview.apkVersion || "";
+  const url = (/^https?:\/\//.test(address) ? address : "http://" + address) + "/download/mbsi.apk" + (version ? "?v=" + version : "");
   const img = el("img");
-  img.src = "/download/qr.png?host=" + encodeURIComponent(address);
+  img.src = "/download/qr.png?host=" + encodeURIComponent(address) + "&v=" + version;
   img.alt = "QR code to download the phone app";
   img.width = 168;
   img.height = 168;
@@ -1878,6 +1880,8 @@ function appQr(address) {
       ? "Scan with the phone camera. The app downloads, then tap it to install."
       : "Scan with the phone camera on the same WiFi. The app downloads, then tap it to install."),
     link,
+    el("div", "tiny muted", tr("Newest app:") + " " + (overview.apkUpdatedAt ? new Date(overview.apkUpdatedAt).toLocaleString(LOCALE) : "") +
+      " · " + (overview.apkBytes / 1048576).toFixed(1) + " MB"),
     button("Show bigger", "ghost small", "apps", () => {
       const big = el("img");
       big.src = img.src;
@@ -6919,7 +6923,7 @@ function updateSettings() {
     : pill("No code yet. Devices cannot release themselves until you set one.", "warn"));
   $("codeClear").classList.toggle("hidden", !overview.releaseCodeSet);
   $("approveNew").checked = !!overview.approveNewDevices;
-  if (changed("settingsConnect", [overview.addresses])) connectSteps($("settingsConnect"));
+  if (changed("settingsConnect", [overview.addresses, overview.apkVersion])) connectSteps($("settingsConnect"));
   updateSettingsExtras();
 }
 

@@ -1540,6 +1540,10 @@ public class CurboxAdmin {
             out.put("globalSites", globalSites);
             out.put("downloadUrls", downloadUrls());
             out.put("apkAvailable", Files.exists(apkFile()));
+            String[] apk = apkVersion();
+            out.put("apkVersion", apk[0]);
+            out.put("apkUpdatedAt", Long.parseLong(apk[1]));
+            out.put("apkBytes", Long.parseLong(apk[2]));
             List<Object> recent = new ArrayList<>(notifications.subList(Math.max(0, notifications.size() - 50), notifications.size()));
             Collections.reverse(recent);
             out.put("notifications", recent);
@@ -3095,6 +3099,35 @@ public class CurboxAdmin {
         return DATA_DIR.resolve("mbsi.apk");
     }
 
+    static String[] apkCache = {"", "0", "0"};
+
+    /**
+     * {short SHA-256, modified time, size} of the served APK, worked out again only when the
+     * file changes. The QR code links with ?v=, so every new APK gets a new QR code and no
+     * phone or browser can hand out an old download from its cache.
+     */
+    static synchronized String[] apkVersion() {
+        Path file = apkFile();
+        try {
+            if (!Files.exists(file)) return new String[] {"", "0", "0"};
+            String mtime = String.valueOf(Files.getLastModifiedTime(file).toMillis());
+            String size = String.valueOf(Files.size(file));
+            if (!mtime.equals(apkCache[1]) || !size.equals(apkCache[2])) {
+                MessageDigest md = MessageDigest.getInstance("SHA-256");
+                try (InputStream in = Files.newInputStream(file)) {
+                    byte[] buf = new byte[65536];
+                    for (int n; (n = in.read(buf)) > 0; ) md.update(buf, 0, n);
+                }
+                StringBuilder sb = new StringBuilder();
+                for (byte b : md.digest()) sb.append(String.format("%02x", b));
+                apkCache = new String[] {sb.substring(0, 10), mtime, size};
+            }
+            return apkCache.clone();
+        } catch (Exception e) {
+            return new String[] {"", "0", "0"};
+        }
+    }
+
     static List<String> downloadUrls() {
         List<String> out = new ArrayList<>();
         for (String address : lanAddresses()) out.add(baseUrl(address) + "/download/mbsi.apk");
@@ -3128,6 +3161,8 @@ public class CurboxAdmin {
             sendJson(ex, 404, error("no_network"));
             return;
         }
+        String version = apkVersion()[0];
+        if (!version.isEmpty()) url += "?v=" + version;
         byte[] bytes = Qr.png(Qr.encode(url), 12);
         ex.getResponseHeaders().set("Content-Type", "image/png");
         ex.getResponseHeaders().set("Cache-Control", "no-store");
