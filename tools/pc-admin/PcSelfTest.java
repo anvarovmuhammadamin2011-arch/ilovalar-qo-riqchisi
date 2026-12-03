@@ -21,6 +21,7 @@ final class PcSelfTest {
         programList();
         userNames();
         linuxParts();
+        linkFile();
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
@@ -105,6 +106,13 @@ final class PcSelfTest {
         check("service runs the agent privately", unit.contains("ExecStart=/opt/mbsi/bin/mbsi --agent") && unit.contains("UMask=0077") && unit.contains("Restart=always"));
         check("linux hosts use LF", PcUser.hostsText("127.0.0.1 localhost\n", Arrays.asList("tiktok.com"), l.hostsNewline()).indexOf('\r') < 0);
         check("mbsi itself is essential", l.essential().contains("mbsi") && CurboxAdmin.isEssentialApp("linux", "gnome-shell"));
+    }
+
+    static void linkFile() {
+        Map<String, String> f = PcUser.parseLinkFile("﻿# MBSI\r\nserver=https://mbsi-server.onrender.com\r\n KEY = mbsi-0123456789abcdef0123456789abcdef \r\n\r\nnot a line\r\n");
+        check("link file server", "https://mbsi-server.onrender.com".equals(f.get("server")));
+        check("link file key, any case and spaces", "mbsi-0123456789abcdef0123456789abcdef".equals(f.get("key")));
+        check("link file skips comments and junk", f.size() == 2);
     }
 
     static Map<String, Object> schedule(List<Integer> days, String start, String end) {

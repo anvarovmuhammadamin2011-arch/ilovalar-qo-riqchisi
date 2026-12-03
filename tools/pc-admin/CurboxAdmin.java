@@ -123,6 +123,12 @@ public class CurboxAdmin {
     static final long RELEASE_LOCKOUT_MS = envInt("CURBOX_RELEASE_LOCKOUT_SEC", 900) * 1000L;
     // Devices the admin removed, kept until they sync once and learn they are released.
     static final List<Map<String, Object>> removedDevices = new ArrayList<>();
+    /**
+     * Link keys for installing many computers: a key in mbsi-link.txt next to the installer
+     * links each computer to one user without typing. Only the SHA-256 of a key is kept.
+     */
+    static final List<Map<String, Object>> linkKeys = new ArrayList<>();
+    static final int MAX_LINK_KEYS = 50;
     static final long NEW_APP_MS = 24 * 3600_000L;
     static final long REMOVED_KEEP_MS = 30L * 24 * 3600_000L;
 
@@ -168,6 +174,12 @@ public class CurboxAdmin {
         // Elevated, from the installer: a linked computer's agent task moves to the new install.
         if (flags.contains("--reinstall-agent")) {
             System.exit(PcUser.reinstallAgent());
+            return;
+        }
+        // With admin rights, from the installer or a terminal: link with mbsi-link.txt, no typing.
+        int linkFile = flags.indexOf("--link-file");
+        if (linkFile >= 0) {
+            System.exit(PcUser.linkFromFile(linkFile + 1 < args.length ? args[linkFile + 1] : PcUser.LINK_FILE_NAME));
             return;
         }
         // Linux, as root: link this computer from the terminal.
@@ -733,6 +745,12 @@ public class CurboxAdmin {
                     case "/api/admin/settings":
                         if (requireAdmin(ex)) adminSettings(ex);
                         return;
+                    case "/api/admin/link-key":
+                        if (requireAdmin(ex)) adminLinkKey(ex);
+                        return;
+                    case "/api/admin/link-keys/clear":
+                        if (requireAdmin(ex)) adminLinkKeysClear(ex);
+                        return;
                     case "/api/admin/devices/approve":
                         if (requireAdmin(ex)) adminApprove(ex);
                         return;
@@ -834,6 +852,25 @@ public class CurboxAdmin {
         String platform = normalizePlatform(str(body, "platform"));
         if (deviceId.isEmpty() || deviceId.length() > 100) throw new IllegalArgumentException();
 
+        // A computer installed from a USB drive with mbsi-link.txt: the key stands for the login.
+        String linkKey = str(body, "linkKey").trim();
+        if (!linkKey.isEmpty()) {
+            String keyUser;
+            synchronized (LOCK) {
+                keyUser = linkKeyUser(linkKey, System.currentTimeMillis());
+            }
+            if (keyUser == null) {
+                // 128 random bits cannot be guessed; slowing down is enough, and no lockout
+                // lets a stranger stop the teacher's install.
+                logActivity("", "device_login", name, "bad_link_key", null);
+                slowDown();
+                sendJson(ex, 403, error("bad_link_key"));
+                return;
+            }
+            linkDevice(ex, body, keyUser, deviceId, name, platform, null);
+            return;
+        }
+
         String lockKey = "device:" + username;
         long lockedFor = lockedSeconds(lockKey);
         if (lockedFor > 0) {
@@ -859,11 +896,16 @@ public class CurboxAdmin {
         }
         clearFailures(lockKey);
         String upgraded = !stored.isEmpty() && isLegacyHash(stored) ? hashPassword(password) : null;
+        linkDevice(ex, body, username, deviceId, name, platform, upgraded == null ? null : new String[] {stored, upgraded});
+    }
 
+    /** Adds or renews the device for a user whose login (or link key) checked out. */
+    static void linkDevice(HttpExchange ex, Map<String, Object> body, String username, String deviceId,
+                           String name, String platform, String[] upgradeHash) throws IOException {
         synchronized (LOCK) {
-            if (upgraded != null) {
+            if (upgradeHash != null) {
                 Map<String, Object> user = findIn(users, "username", username);
-                if (user != null && stored.equals(str(user, "passwordHash"))) user.put("passwordHash", upgraded);
+                if (user != null && upgradeHash[0].equals(str(user, "passwordHash"))) user.put("passwordHash", upgradeHash[1]);
             }
             long now = System.currentTimeMillis();
             Map<String, Object> device = findIn(devices, "id", deviceId);
@@ -904,6 +946,69 @@ public class CurboxAdmin {
             sendJson(ex, 200, out);
             System.out.println("Phone linked: " + device.get("name") + " (" + username + ")");
         }
+    }
+
+    /** The user a link key links to, or null if it is unknown, expired or its user is gone. Hold LOCK. */
+    static String linkKeyUser(String key, long now) {
+        String hash = sha256(key);
+        for (Map<String, Object> k : linkKeys) {
+            if (!MessageDigest.isEqual(hash.getBytes(StandardCharsets.UTF_8), str(k, "hash").getBytes(StandardCharsets.UTF_8))) continue;
+            if (num(k, "expiresAt") <= now) return null;
+            String user = str(k, "user");
+            if (findIn(users, "username", user) == null) return null;
+            k.put("uses", num(k, "uses") + 1);
+            return user;
+        }
+        return null;
+    }
+
+    /** Drops expired keys. Hold LOCK. */
+    static void pruneLinkKeys(long now) {
+        linkKeys.removeIf(k -> num(k, "expiresAt") <= now);
+    }
+
+    /** {username, days}: a new link key. The key itself is shown once and never stored. */
+    static void adminLinkKey(HttpExchange ex) throws IOException {
+        Map<String, Object> body = readJsonObject(ex);
+        String username = normalizeUsername(str(body, "username"));
+        long days = body.get("days") instanceof Number ? ((Number) body.get("days")).longValue() : 7;
+        if (days < 1 || days > 30) throw new IllegalArgumentException();
+        String key = "mbsi-" + randomHex(16);
+        long now = System.currentTimeMillis();
+        long expiresAt = now + days * 24 * 3600_000L;
+        synchronized (LOCK) {
+            if (findIn(users, "username", username) == null) {
+                sendJson(ex, 404, error("no_user"));
+                return;
+            }
+            pruneLinkKeys(now);
+            while (linkKeys.size() >= MAX_LINK_KEYS) linkKeys.remove(0);
+            Map<String, Object> k = new LinkedHashMap<>();
+            k.put("hash", sha256(key));
+            k.put("user", username);
+            k.put("createdAt", now);
+            k.put("expiresAt", expiresAt);
+            k.put("uses", 0L);
+            linkKeys.add(k);
+            save();
+        }
+        logActivity(username, "link_key_created", "", "ok", null);
+        Map<String, Object> out = ok();
+        out.put("key", key);
+        out.put("username", username);
+        out.put("expiresAt", expiresAt);
+        sendJson(ex, 200, out);
+    }
+
+    /** Cancels every link key, for example after a USB drive with one was lost. */
+    static void adminLinkKeysClear(HttpExchange ex) throws IOException {
+        readJsonObject(ex);
+        synchronized (LOCK) {
+            linkKeys.clear();
+            save();
+        }
+        logActivity("", "link_keys_cleared", "", "ok", null);
+        sendJson(ex, 200, ok());
     }
 
     /**
@@ -1598,6 +1703,17 @@ public class CurboxAdmin {
             out.put("apkVersion", apk[0]);
             out.put("apkUpdatedAt", Long.parseLong(apk[1]));
             out.put("apkBytes", Long.parseLong(apk[2]));
+            long nowMs = System.currentTimeMillis();
+            List<Object> keys = new ArrayList<>();
+            for (Map<String, Object> k : linkKeys) {
+                if (num(k, "expiresAt") <= nowMs) continue;
+                Map<String, Object> view = new LinkedHashMap<>();
+                view.put("user", str(k, "user"));
+                view.put("expiresAt", num(k, "expiresAt"));
+                view.put("uses", num(k, "uses"));
+                keys.add(view);
+            }
+            out.put("linkKeys", keys);
             List<Object> recent = new ArrayList<>(notifications.subList(Math.max(0, notifications.size() - 50), notifications.size()));
             Collections.reverse(recent);
             out.put("notifications", recent);
@@ -4260,6 +4376,7 @@ public class CurboxAdmin {
         users.clear();
         devices.clear();
         removedDevices.clear();
+        linkKeys.clear();
         groups.clear();
         profiles.clear();
         notifications.clear();
@@ -4295,6 +4412,12 @@ public class CurboxAdmin {
                     if (removed instanceof List) {
                         for (Object d : (List<Object>) removed) {
                             if (d instanceof Map) removedDevices.add((Map<String, Object>) d);
+                        }
+                    }
+                    Object keys = map.get("linkKeys");
+                    if (keys instanceof List) {
+                        for (Object k : (List<Object>) keys) {
+                            if (k instanceof Map) linkKeys.add((Map<String, Object>) k);
                         }
                     }
                     policyVersion = Math.max(1, num(map, "policyVersion"));
@@ -4386,6 +4509,7 @@ public class CurboxAdmin {
         root.put("users", users);
         root.put("devices", devices);
         root.put("removedDevices", removedDevices);
+        root.put("linkKeys", linkKeys);
         root.put("policyVersion", policyVersion);
         root.put("releaseCodeHash", releaseCodeHash);
         root.put("releaseCodeSetAt", releaseCodeSetAt);

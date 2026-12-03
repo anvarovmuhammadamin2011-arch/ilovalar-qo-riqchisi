@@ -66,7 +66,7 @@ Write-Host 'Packaging Windows app (this takes a minute)...'
     --input $JarDir `
     --main-jar 'curbox-for-pc.jar' `
     --main-class CurboxAdmin `
-    --add-modules 'java.base,java.desktop,jdk.httpserver' `
+    --add-modules 'java.base,java.desktop,jdk.httpserver,jdk.crypto.ec' `
     --jlink-options '--strip-debug --no-man-pages --no-header-files --compress=2' `
     --dest $Dist
 if ($LASTEXITCODE -ne 0) { throw 'jpackage failed' }

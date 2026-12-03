@@ -470,15 +470,28 @@ final class PcUser {
      * Returns "" on success, or the problem: bad_address, missing, unreachable, wrong_login, locked.
      */
     static String linkWithAdmin(String address, String usernameInput, String password) throws IOException {
+        return link(address, CurboxAdmin.normalizeUsername(usernameInput), password, "");
+    }
+
+    /** Same as linkWithAdmin, with a link key from mbsi-link.txt instead of a login. */
+    static String linkWithKey(String address, String key) throws IOException {
+        return link(address, "", "", key);
+    }
+
+    static String link(String address, String usernameInput, String password, String linkKey) throws IOException {
         String url = normalizeServerUrl(address == null || address.trim().isEmpty() ? DEFAULT_SERVER_URL : address);
-        String username = CurboxAdmin.normalizeUsername(usernameInput);
+        String username = usernameInput;
         if (url.isEmpty()) return "bad_address";
-        if (username.isEmpty() || password.isEmpty()) return "missing";
+        if (linkKey.isEmpty() && (username.isEmpty() || password.isEmpty())) return "missing";
 
         String deviceId = deviceId();
         Map<String, Object> request = new LinkedHashMap<>();
-        request.put("username", username);
-        request.put("password", password);
+        if (linkKey.isEmpty()) {
+            request.put("username", username);
+            request.put("password", password);
+        } else {
+            request.put("linkKey", linkKey);
+        }
         request.put("deviceId", deviceId);
         request.put("deviceName", computerName());
         request.put("platform", os().platform());
@@ -495,6 +508,8 @@ final class PcUser {
         Map<String, Object> parsed = response.code == 200 ? parseObject(response.body) : null;
         String token = parsed == null ? "" : CurboxAdmin.str(parsed, "token");
         if (token.isEmpty()) return "unreachable";
+        // With a key the server says which user it links to.
+        if (!linkKey.isEmpty()) username = CurboxAdmin.normalizeUsername(CurboxAdmin.str(parsed, "username"));
 
         Map<String, Object> link = new LinkedHashMap<>();
         link.put("serverUrl", url);
@@ -593,20 +608,102 @@ final class PcUser {
                 System.out.println("Manzil, login va parolni to‘liq kiriting.");
                 return 3;
         }
+        int code = finishLink();
+        if (code != 0) {
+            System.out.println("Himoyani o‘rnatib bo‘lmadi (kod " + code + ").");
+            return code;
+        }
+        System.out.println("Tayyor: kompyuter ulandi. U o‘qituvchi panelida ko‘rinadi.");
+        System.out.println("Ish stolida qayta kirgan foydalanuvchilarda yordamchi o‘zi ishga tushadi.");
+        return 0;
+    }
+
+    /** The file the admin panel gives for installing many computers. */
+    static final String LINK_FILE_NAME = "mbsi-link.txt";
+
+    /** Exit codes of --link-file; the Windows installer turns them into its message. */
+    static final int LINK_OK = 0;
+    static final int LINK_BAD_FILE = 2;
+    static final int LINK_BAD_KEY = 3;
+    static final int LINK_UNREACHABLE = 4;
+    static final int LINK_INSTALL_FAILED = 5;
+
+    /**
+     * "--link-file mbsi-link.txt", with admin rights: links this computer with the server and
+     * key in the file and turns protection on, with nothing to type. The Windows installer runs
+     * it when the file is next to it, so a USB drive installs a whole classroom.
+     */
+    static int linkFromFile(String path) {
+        if (CurboxAdmin.APP_PATH == null) {
+            System.out.println("Avval MBSI ni o‘rnating.");
+            return LINK_BAD_FILE;
+        }
+        if (!"windows".equals(os().platform()) && !"root".equals(System.getProperty("user.name"))) {
+            System.out.println("Administrator huquqi kerak: sudo mbsi --link-file " + LINK_FILE_NAME);
+            return LINK_BAD_FILE;
+        }
+        Map<String, String> file;
+        try {
+            file = parseLinkFile(new String(Files.readAllBytes(Paths.get(path)), StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            System.out.println(LINK_FILE_NAME + " ni o‘qib bo‘lmadi: " + e.getMessage());
+            return LINK_BAD_FILE;
+        }
+        String key = file.getOrDefault("key", "");
+        if (!key.matches("mbsi-[0-9a-f]{32}")) {
+            System.out.println(LINK_FILE_NAME + " ichida ulash kaliti yo‘q. Uni admin paneldan qayta yuklab oling.");
+            return LINK_BAD_FILE;
+        }
+        String problem;
+        try {
+            problem = linkWithKey(file.getOrDefault("server", ""), key);
+        } catch (IOException e) {
+            problem = "unreachable";
+        }
+        switch (problem) {
+            case "":
+                break;
+            case "wrong_login":
+                System.out.println("Ulash kaliti noto‘g‘ri yoki muddati o‘tgan. Admin paneldan yangisini yuklab oling.");
+                return LINK_BAD_KEY;
+            case "bad_address":
+                System.out.println(LINK_FILE_NAME + " dagi server manzili noto‘g‘ri.");
+                return LINK_BAD_FILE;
+            default:
+                System.out.println("Serverga ulanib bo‘lmadi. Internetni tekshiring.");
+                return LINK_UNREACHABLE;
+        }
+        if (finishLink() != 0) {
+            System.out.println("Himoyani yoqib bo‘lmadi.");
+            return LINK_INSTALL_FAILED;
+        }
+        System.out.println("Tayyor: " + computerName() + " ulandi.");
+        return LINK_OK;
+    }
+
+    /** "server=..." and "key=..." lines; "#" starts a comment. */
+    static Map<String, String> parseLinkFile(String text) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (String line : text.replace("﻿", "").split("\r?\n")) {
+            String l = line.trim();
+            int eq = l.indexOf('=');
+            if (l.isEmpty() || l.startsWith("#") || eq <= 0) continue;
+            out.put(l.substring(0, eq).trim().toLowerCase(Locale.ROOT), l.substring(eq + 1).trim());
+        }
+        return out;
+    }
+
+    /** After a link: the agent from the saved sign in, then the helper for every desktop user. */
+    static int finishLink() {
         int code = installAgent(pendingFile().toString());
         try {
             Files.deleteIfExists(pendingFile());
         } catch (IOException ignored) {
             // written again at the next link
         }
-        if (code != 0) {
-            System.out.println("Himoyani o‘rnatib bo‘lmadi (kod " + code + ").");
-            return code;
-        }
+        if (code != 0) return code;
         os().setUpHelper(CurboxAdmin.APP_PATH);
         os().startHelpers();
-        System.out.println("Tayyor: kompyuter ulandi. U o‘qituvchi panelida ko‘rinadi.");
-        System.out.println("Ish stolida qayta kirgan foydalanuvchilarda yordamchi o‘zi ishga tushadi.");
         return 0;
     }
 

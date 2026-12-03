@@ -827,6 +827,14 @@ const UZ = {
   "Needs usage from this computer. It starts after someone signs in.": "Bu kompyuterdan foydalanish ma’lumoti kerak. U kimdir kompyuterga kirgandan keyin boshlanadi.",
   "Add a computer": "Kompyuter qo‘shish", "Windows installer": "Windows o‘rnatuvchisi", "Linux package (.deb)": "Linux paketi (.deb)",
   "Download page": "Yuklab olish sahifasi",
+  "Install many computers from a USB drive": "Ko‘p kompyuterga fleshka orqali o‘rnatish",
+  "Put mbsi-link.txt next to the Windows installer. Each computer then installs and links itself to the user you pick, with nothing to type.": "mbsi-link.txt faylini fleshkaga Windows o‘rnatuvchisi bilan bir papkaga qo‘ying. Har bir kompyuter o‘rnatilgach, siz tanlagan foydalanuvchiga o‘zi ulanadi, hech narsa yozish shart emas.",
+  "Valid for": "Amal qilish muddati", "1 day": "1 kun",
+  "Download mbsi-link.txt": "mbsi-link.txt ni yuklab olish", "Add a user first.": "Avval foydalanuvchi qo‘shing.",
+  "Could not make the link file. Try again.": "Ulash faylini yaratib bo‘lmadi. Qayta urinib ko‘ring.",
+  "Saved mbsi-link.txt": "mbsi-link.txt saqlandi", "Active link files:": "Faol ulash fayllari:", "computers": "ta kompyuter",
+  "valid until": "amal qiladi:", "Cancel all": "Hammasini bekor qilish", "Cancel all link files?": "Barcha ulash fayllari bekor qilinsinmi?",
+  "Computers already linked stay linked. New computers can no longer use these files.": "Ulangan kompyuterlar ulangan holicha qoladi. Yangi kompyuterlar bu fayllardan foydalana olmaydi.",
   "Every program may run. Block programs one by one in Programs.": "Hamma dasturlar ishlaydi. Dasturlarni Dasturlar bo‘limida bittalab bloklang.",
   "Programs started from user folders, downloads or USB drives are stopped until you approve them. Programs in Windows and Program Files always run.": "Foydalanuvchi papkalari, yuklab olinganlar yoki fleshkadan ishga tushgan dasturlar siz ruxsat berguningizcha to‘xtatiladi. Windows va Program Files ichidagi dasturlar doim ishlaydi.",
   "This computer needs a newer MBSI to ask before new programs run.": "Yangi dasturlar uchun ruxsat so‘rashga bu kompyuterda MBSI ning yangi versiyasi kerak.",
@@ -1918,8 +1926,63 @@ function pcDownloads(address) {
     el("li", "", "Linux (Ubuntu/Debian): sudo apt install ./mbsi_amd64.deb, then sudo mbsi --link."),
     el("li", "", "Students use their own computer accounts without admin rights.")
   );
-  wrap.append(links, ol);
+  wrap.append(links, ol, linkFileBox(base));
   return wrap;
+}
+
+/**
+ * Many computers from one USB drive: mbsi-link.txt next to the installer links each computer
+ * to the chosen user by itself. The key is shown only in the downloaded file.
+ */
+function linkFileBox(base) {
+  const box = el("div", "stack");
+  box.appendChild(el("div", "title wrap", "Install many computers from a USB drive"));
+  box.appendChild(el("div", "small muted",
+    "Put mbsi-link.txt next to the Windows installer. Each computer then installs and links itself to the user you pick, with nothing to type."));
+  const row = el("div", "inline wrap");
+  const userSel = el("select");
+  userSel.setAttribute("aria-label", tr("User"));
+  userSel.replaceChildren(...sortUsers(overview.users).map((u) => new Option(u.fullName ? u.username + " · " + u.fullName : u.username, u.username)));
+  const daysSel = el("select");
+  daysSel.setAttribute("aria-label", tr("Valid for"));
+  daysSel.replaceChildren(...[[1, "1 day"], [7, "7 days"], [30, "30 days"]].map(([d, t]) => new Option(tr(t), d)));
+  daysSel.value = "7";
+  row.append(userSel, daysSel, button("Download mbsi-link.txt", "small", "apps", async () => {
+    if (!userSel.value) { toast(tr("Add a user first.")); return; }
+    const { status, data } = await api("/api/admin/link-key", { username: userSel.value, days: Number(daysSel.value) });
+    if (status !== 200) { toast(tr("Could not make the link file. Try again.")); return; }
+    const lines = [
+      "# MBSI ulash fayli: uni fleshkada MBSI-PC-Setup.exe bilan bir papkaga qo'ying.",
+      "# Har bir kompyuter " + data.username + " foydalanuvchisiga o'zi ulanadi. " + new Date(data.expiresAt).toLocaleDateString(LOCALE) + " gacha amal qiladi.",
+      "# Ehtiyot bo'ling: bu fayl qo'lida bor odam shu foydalanuvchiga kompyuter qo'sha oladi.",
+      "server=" + base,
+      "key=" + data.key
+    ];
+    const a = el("a");
+    a.href = URL.createObjectURL(new Blob([lines.join("\r\n") + "\r\n"], { type: "text/plain;charset=utf-8" }));
+    a.download = "mbsi-link.txt";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    toast(tr("Saved mbsi-link.txt"));
+    refresh();
+  }));
+  box.appendChild(row);
+  const keys = overview.linkKeys || [];
+  if (keys.length) {
+    const info = el("div", "inline wrap");
+    info.append(el("span", "tiny muted", tr("Active link files:") + " " + keys.map((k) =>
+      k.user + " (" + k.uses + " " + tr("computers") + ", " + tr("valid until") + " " + new Date(k.expiresAt).toLocaleDateString(LOCALE) + ")").join(", ")),
+      button("Cancel all", "ghost small danger", null, async () => {
+        const yes = await modal({ title: "Cancel all link files?", message: "Computers already linked stay linked. New computers can no longer use these files.", confirmText: "Cancel all", danger: true });
+        if (!yes) return;
+        await api("/api/admin/link-keys/clear", {});
+        refresh();
+      }));
+    box.appendChild(info);
+  }
+  return box;
 }
 
 /** QR code that downloads the phone app from this computer over the WiFi. */
@@ -7088,7 +7151,7 @@ function updateSettings() {
     : pill("No code yet. Devices cannot release themselves until you set one.", "warn"));
   $("codeClear").classList.toggle("hidden", !overview.releaseCodeSet);
   $("approveNew").checked = !!overview.approveNewDevices;
-  if (changed("settingsConnect", [overview.addresses, overview.apkVersion])) connectSteps($("settingsConnect"));
+  if (changed("settingsConnect", [overview.addresses, overview.apkVersion, overview.users.map((u) => u.username), overview.linkKeys])) connectSteps($("settingsConnect"));
   updateSettingsExtras();
 }
 

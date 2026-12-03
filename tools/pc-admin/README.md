@@ -97,6 +97,22 @@ admin tray menu has "Change role". Test overrides: `CURBOX_PORT`,
 `CURBOX_AGENT_PORT`, `CURBOX_SETUP_PORT`, `CURBOX_DATA_DIR`, `CURBOX_AGENT_DIR`,
 `CURBOX_HOSTS_FILE`, `CURBOX_NO_WINDOW=1`.
 
+## Install many computers from a USB drive
+
+In the admin panel, **Add a computer** → **Install many computers from a USB drive**,
+pick the user and how long the file works (1, 7 or 30 days), and download
+`mbsi-link.txt`. Put it next to `MBSI-PC-Setup.exe` on the drive. On each computer
+run the installer as an administrator: it sees the file, installs, then runs
+`Curbox for PC.exe --link-file mbsi-link.txt`, which links the computer under its
+own name to that user and turns protection on. Nothing is typed.
+
+The file holds `server=` and `key=` lines. The server keeps only the key's SHA-256,
+with its user, expiry and the number of computers it linked; **Cancel all** in the
+same place stops every file at once, and computers already linked stay linked.
+`--link-file` exits 0 when linked, 2 for a missing or broken file, 3 for an unknown or
+expired key, 4 when the server cannot be reached and 5 when the agent could not be
+installed. On Linux: `sudo mbsi --link-file mbsi-link.txt`.
+
 ## Manage a Linux computer (Ubuntu, Debian)
 
 `bash build-linux.sh` on Linux (JDK 17+ with jpackage, `dpkg-deb`) makes

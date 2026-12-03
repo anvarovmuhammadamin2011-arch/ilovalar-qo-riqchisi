@@ -36,10 +36,18 @@ static class MbsiInstaller
     static Button main;
     static Button close;
     static string installedExe;
+    // mbsi-link.txt from the admin panel, next to this exe: the computer links itself after the
+    // install, so a USB drive sets up a whole classroom with no typing.
+    const string LinkFileName = "mbsi-link.txt";
+    static string linkFile;
 
     [STAThread]
     static void Main()
     {
+        string here = Path.GetDirectoryName(Application.ExecutablePath);
+        string candidate = Path.Combine(here, LinkFileName);
+        if (File.Exists(candidate)) linkFile = candidate;
+
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
@@ -88,6 +96,14 @@ static class MbsiInstaller
         close.Size = new Size(130, 36);
         close.Location = new Point(184, 196);
         close.Click += delegate { form.Close(); };
+
+        if (linkFile != null)
+        {
+            about.Text = "Ulash fayli topildi (" + LinkFileName + ").\n"
+                + "Dastur oʻrnatiladi va kompyuter oʻqituvchi paneliga oʻzi ulanadi.";
+            // Nothing to choose: start right away.
+            form.Shown += delegate { OnMain(main, EventArgs.Empty); };
+        }
 
         form.Controls.AddRange(new Control[] { title, about, bar, status, main, close });
         form.AcceptButton = main;
@@ -151,7 +167,20 @@ static class MbsiInstaller
             MakeShortcuts(exe, target);
             // A linked computer's agent task pointed at the old place: register it again here.
             RunQuietly(exe, "--reinstall-agent");
-            Done(exe);
+            if (linkFile != null)
+            {
+                Status("Kompyuter oʻqituvchi paneliga ulanmoqda...");
+                int code = RunQuietly(exe, "--link-file \"" + linkFile + "\"");
+                if (code != 0)
+                {
+                    Fail(LinkProblem(code));
+                    return;
+                }
+                Done(exe, "Tayyor! Kompyuter (" + Environment.MachineName + ") ulandi va himoya yoqildi.\n"
+                    + "U oʻqituvchi panelida koʻrinadi. Bu oynani yopishingiz mumkin.");
+                return;
+            }
+            Done(exe, "Tayyor! Barcha foydalanuvchilarning ish stolida \"MBSI PC\" yorligʻi paydo boʻldi.");
         }
         catch (Exception ex)
         {
@@ -311,14 +340,39 @@ static class MbsiInstaller
         form.BeginInvoke((MethodInvoker)delegate { bar.Value = Math.Min(100, percent); });
     }
 
-    static void Done(string exe)
+    /** The exit codes of "--link-file" (PcUser.LINK_*), as the teacher should read them. */
+    static string LinkProblem(int code)
+    {
+        switch (code)
+        {
+            case 3:
+                return "Dastur oʻrnatildi, lekin ulash kaliti notoʻgʻri yoki muddati oʻtgan.\n"
+                    + "Admin paneldan yangi " + LinkFileName + " yuklab oling va qayta urinib koʻring.";
+            case 4:
+                return "Dastur oʻrnatildi, lekin serverga ulanib boʻlmadi.\n"
+                    + "Internetni tekshiring va \"Qayta urinish\" ni bosing.";
+            case 5:
+                return "Dastur oʻrnatildi, lekin himoyani yoqib boʻlmadi.\n"
+                    + "Kompyuterni qayta yoqib, yana urinib koʻring.";
+            default:
+                return "Dastur oʻrnatildi, lekin " + LinkFileName + " ni oʻqib boʻlmadi (kod " + code + ").\n"
+                    + "Faylni admin paneldan qayta yuklab oling.";
+        }
+    }
+
+    static void Status(string text)
+    {
+        form.BeginInvoke((MethodInvoker)delegate { status.Text = text; });
+    }
+
+    static void Done(string exe, string message)
     {
         form.BeginInvoke((MethodInvoker)delegate
         {
             installedExe = exe;
             bar.Value = 100;
             status.ForeColor = Color.FromArgb(0, 120, 60);
-            status.Text = "Tayyor! Barcha foydalanuvchilarning ish stolida \"MBSI PC\" yorligʻi paydo boʻldi.";
+            status.Text = message;
             main.Text = "Ochish";
             main.Enabled = true;
             close.Text = "Yopish";
