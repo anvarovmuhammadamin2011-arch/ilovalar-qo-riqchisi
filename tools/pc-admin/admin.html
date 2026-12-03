@@ -304,6 +304,79 @@
   .sa-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sa-actions { display: flex; gap: 8px; padding: 0 12px 12px; margin-top: auto; }
   .sa-actions button { flex: 1; justify-content: center; }
+  /* ===== Minimal theme: one accent, borderless cards, quiet empty states ===== */
+  :root { --primary: #6D5EF6; --primary-soft: #EEEBFF; --secondary: #6D5EF6; --radius: 12px; --radius-sm: 10px; --shadow: none; --shadow-lift: none; }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0B0B10; --surface: #14141A; --text: #FFFFFF; --muted: #9CA3AF; --line: #24242D;
+      --primary: #8B7FFF; --primary-soft: #221F3D; --secondary: #8B7FFF; --on-primary: #0B0B10;
+      --side-bg: #0B0B10; --side-surface: #14141A; --side-text: #FFFFFF; --side-muted: #9CA3AF; --side-line: #1C1C24;
+    }
+  }
+  .card { border: 0; border-radius: var(--radius); box-shadow: none; padding: 20px; }
+  .card h2 { font-weight: 600; font-size: 15px; letter-spacing: 0; }
+  .card h2 > svg.ic { display: none; }
+  header.top h1 { font-weight: 600; }
+  header.top { background: var(--bg); backdrop-filter: none; border-bottom-color: transparent; padding-top: 12px; padding-bottom: 12px; }
+  button.primary { background: var(--primary); box-shadow: none; font-weight: 600; }
+  button.primary:hover { filter: brightness(1.08); box-shadow: none; }
+  .stat::before { display: none; }
+  .stat:hover { transform: none; box-shadow: none; }
+  .stat .icon { display: none; }
+  .stat .value { font-size: 30px; font-weight: 600; }
+  .empty { text-align: left; padding: 6px 0; font-size: 13px; }
+  .empty svg.ic { display: none; }
+  .seg button.on { color: var(--text); box-shadow: none; }
+  nav a.active { background: var(--side-surface); box-shadow: none; color: var(--side-text); }
+  nav a.active::before { background: var(--primary); box-shadow: none; }
+  nav a.active svg.ic { color: var(--primary); }
+  nav .navgroup { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--side-muted); opacity: .75; padding: 16px 12px 6px; }
+  nav .navgroup:first-child { padding-top: 4px; }
+  aside .super-badge { background: transparent; border: 1px solid var(--side-line); color: var(--side-muted); }
+  .admin-pill { cursor: pointer; }
+  .admin-pill .chev { color: var(--muted); font-size: 11px; }
+  .usermenu { position: fixed; top: 58px; right: 16px; width: 230px; padding: 6px; z-index: 45; border: 1px solid var(--line); box-shadow: 0 16px 40px rgba(0,0,0,.35); }
+  .usermenu button { width: 100%; justify-content: flex-start; background: none; padding: 9px 12px; border-radius: 8px; color: var(--text); font-weight: 500; }
+  .usermenu button:hover { background: var(--bg); }
+  .usermenu button svg.ic { width: 17px; height: 17px; color: var(--muted); }
+  .usermenu .sep { height: 1px; background: var(--line); margin: 4px 6px; }
+
+  /* Dashboard */
+  .dash-hello { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; }
+  .dash-hello h2 { font-size: 24px; font-weight: 600; margin: 0; letter-spacing: -.02em; }
+  .dash-hello .summary { color: var(--muted); font-size: 14px; margin-top: 4px; }
+  .dash-hello .summary b { color: var(--text); font-weight: 600; }
+  .dash-hello .tools { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .dash-hello input[type=search] { width: 270px; padding: 9px 12px; background: var(--surface); border-color: transparent; }
+  .quick { display: flex; gap: 8px; flex-wrap: wrap; }
+  .quick button { padding: 6px 12px; font-size: 13px; font-weight: 500; background: var(--surface); color: var(--muted); }
+  .quick button:hover { color: var(--text); }
+  .quick button svg.ic { width: 16px; height: 16px; }
+  .klabel { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+  .bignum { font-size: 30px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.15; margin-top: 2px; }
+  .trend { font-size: 13px; color: var(--muted); min-height: 1.2em; }
+  .trend.up { color: var(--err); }
+  .trend.down { color: var(--ok); }
+  .chart-head { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+  .chart-head .ctrl { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .toplist { font-size: 13px; color: var(--muted); margin-top: 12px; line-height: 1.8; }
+  .toplist b { color: var(--text); font-weight: 500; }
+  .crow { display: flex; align-items: center; gap: 10px; padding: 9px 8px; border-radius: 8px; min-width: 0; }
+  .crow.click { cursor: pointer; }
+  .crow.click:hover, .crow.click:focus-visible { background: var(--bg); outline: none; }
+  .crow .cname { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
+  .crow .cmeta { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 0; min-width: 0; }
+  .crow .cend { color: var(--muted); font-size: 12px; white-space: nowrap; flex: none; font-variant-numeric: tabular-nums; }
+  .sdot { width: 8px; height: 8px; border-radius: 50%; background: #4B5060; flex: none; }
+  .sdot.on { background: var(--ok); }
+  .sdot.err { background: var(--err); }
+  .sdot.acc { background: var(--primary); }
+  @media (max-width: 900px) {
+    nav .navgroup { display: none; }
+    .dash-hello .tools { margin-left: 0; width: 100%; }
+    .dash-hello input[type=search] { flex: 1; width: auto; }
+    .chart-head .ctrl { margin-left: 0; }
+  }
 </style>
 </head>
 <body>
@@ -362,10 +435,8 @@
   <main>
     <header class="top">
       <h1 id="pageTitle"></h1>
-      <span id="addrChip" class="chip"></span>
       <button class="ghost iconbtn" id="bellBtn" aria-label="Notifications"></button>
-      <span id="adminChip" class="admin-pill"></span>
-      <button class="ghost" id="logoutBtn"></button>
+      <button class="ghost admin-pill" id="adminChip" aria-haspopup="menu" aria-expanded="false"></button>
     </header>
     <div id="content"></div>
   </main>
@@ -464,6 +535,16 @@ const UZ = {
   "Off": "O‘chiq", "Live view is available for phones only.": "Jonli ekran faqat telefonlar uchun.",
   "Waiting for the phone to allow screen sharing…": "Telefon ekran uzatishga ruxsat berishini kutmoqda…",
   "Live screens": "Jonli ekranlar", "Admin": "Admin",
+  "Main": "Asosiy", "Control": "Nazorat", "System": "Tizim", "Profile": "Profil",
+  "Good morning": "Xayrli tong", "Good afternoon": "Xayrli kun", "Good evening": "Xayrli kech",
+  "Search devices or users": "Qurilma yoki foydalanuvchi…", "Add device": "Qurilma qo‘shish",
+  "New user": "Yangi foydalanuvchi", "Block an app": "Ilovani bloklash", "Block a website": "Saytni bloklash",
+  "Yesterday": "Kecha", "Top apps": "Top ilovalar", "vs the period before": "oldingi davrga nisbatan",
+  "No activity yet today.": "Bugun hali faollik yo‘q.", "No activity in this time.": "Bu vaqtda faollik yo‘q.",
+  "No activity yet.": "Hali faollik yo‘q.", "Recent": "So‘nggi hodisalar", "devices": "qurilma", "users": "foydalanuvchi",
+  "sign-ins": "marta kirdi", "sign-in": "marta kirdi", "No devices match.": "Mos qurilma topilmadi.",
+  "No devices yet. Use Add device.": "Hali qurilma yo‘q. “Qurilma qo‘shish” tugmasini bosing.",
+  "Phone": "Telefon", "Computer": "Kompyuter",
   "Every connected phone in one place. Watch any screen live.": "Barcha ulangan telefonlar bir joyda. Istalgan ekranni jonli ko‘ring.",
   "Live now": "Hozir jonli", "Watch all online": "Barcha onlaynni ko‘rish", "Stop all": "Hammasini to‘xtatish",
   "No phones connected yet.": "Hali birorta telefon ulanmagan.",
@@ -794,6 +875,8 @@ const UZ_PATTERNS = [
 ];
 
 let lang = localStorage.getItem("curboxLang") || ((navigator.language || "").toLowerCase().startsWith("uz") ? "uz" : "en");
+// Dates and times follow the panel language, not the browser (which may be Russian).
+const LOCALE = lang === "uz" ? "uz-Latn-UZ" : "en-GB";
 
 function tr(text) {
   if (lang !== "uz" || !text) return text;
@@ -895,7 +978,7 @@ function timeAgo(ms) {
   if (s < 60) return lang === "uz" ? "Hozirgina" : "Just now";
   if (s < 3600) return Math.round(s / 60) + (lang === "uz" ? " daqiqa oldin" : " min ago");
   if (s < 86400) return Math.round(s / 3600) + (lang === "uz" ? " soat oldin" : " h ago");
-  return new Date(ms).toLocaleDateString();
+  return new Date(ms).toLocaleDateString(LOCALE);
 }
 
 function isPc(d) { return d.platform === "windows"; }
@@ -1068,18 +1151,18 @@ $("loginUser").onkeydown = (e) => { if (e.key === "Enter") $("loginPass").focus(
 
 // ---------------------------------------------------------------- shell
 const PAGES = [
-  { id: "dashboard", label: "Dashboard", icon: "dashboard" },
-  { id: "live", label: "Live screens", icon: "eye" },
-  { id: "devices", label: "Devices", icon: "devices" },
-  { id: "websites", label: "Websites", icon: "globe" },
-  { id: "groups", label: "Groups", icon: "users" },
-  { id: "profiles", label: "Profiles", icon: "shield" },
-  { id: "screentime", label: "Screen time", icon: "clock" },
-  { id: "schedules", label: "Schedules", icon: "calendar" },
-  { id: "reports", label: "Reports", icon: "chart" },
-  { id: "users", label: "Users", icon: "users" },
-  { id: "activity", label: "Activity log", icon: "history" },
-  { id: "settings", label: "Settings", icon: "settings" }
+  { id: "dashboard", label: "Dashboard", icon: "dashboard", group: "Main" },
+  { id: "live", label: "Live screens", icon: "eye", group: "Main" },
+  { id: "devices", label: "Devices", icon: "devices", group: "Main" },
+  { id: "reports", label: "Reports", icon: "chart", group: "Main" },
+  { id: "websites", label: "Websites", icon: "globe", group: "Control" },
+  { id: "groups", label: "Groups", icon: "users", group: "Control" },
+  { id: "profiles", label: "Profiles", icon: "shield", group: "Control" },
+  { id: "screentime", label: "Screen time", icon: "clock", group: "Control" },
+  { id: "schedules", label: "Schedules", icon: "calendar", group: "Control" },
+  { id: "users", label: "Users", icon: "users", group: "System" },
+  { id: "activity", label: "Activity log", icon: "history", group: "System" },
+  { id: "settings", label: "Settings", icon: "settings", group: "System" }
 ];
 
 let overview = null;
@@ -1103,21 +1186,58 @@ function tick() { return Math.floor(Date.now() / 30000); }
 function buildNav() {
   const nav = $("nav");
   nav.replaceChildren();
+  let group = "";
   for (const p of PAGES) {
+    if (p.group !== group) {
+      group = p.group;
+      nav.appendChild(el("div", "navgroup", group));
+    }
     const a = el("a");
     a.href = "#/" + p.id;
     a.dataset.page = p.id;
     a.append(icon(p.icon), document.createTextNode(p.label));
     nav.appendChild(a);
   }
-  $("logoutBtn").replaceChildren(icon("logout"), document.createTextNode("Log out"));
 }
 
-$("logoutBtn").onclick = async () => {
+async function logOut() {
+  closeUserMenu();
   clearInterval(pollTimer);
   await api("/api/admin/logout", {});
   showLogin();
+}
+
+// The admin name in the header opens a small menu: profile, language, log out.
+let userMenuOpen = false;
+function closeUserMenu() {
+  userMenuOpen = false;
+  const m = $("userMenu");
+  if (m) m.remove();
+  $("adminChip").setAttribute("aria-expanded", "false");
+}
+$("adminChip").onclick = (e) => {
+  e.stopPropagation();
+  if (userMenuOpen) { closeUserMenu(); return; }
+  closeBell();
+  userMenuOpen = true;
+  const m = el("div", "card usermenu");
+  m.id = "userMenu";
+  m.setAttribute("role", "menu");
+  m.onclick = (ev) => ev.stopPropagation();
+  m.append(
+    button("Profile", "", "settings", () => { closeUserMenu(); location.hash = "#/settings"; }),
+    button(lang === "uz" ? "English" : "O‘zbekcha", "", "globe", () => {
+      localStorage.setItem("curboxLang", lang === "uz" ? "en" : "uz");
+      location.reload();
+    }),
+    el("div", "sep"),
+    button("Log out", "", "logout", logOut)
+  );
+  document.body.appendChild(m);
+  $("adminChip").setAttribute("aria-expanded", "true");
 };
+document.addEventListener("click", () => { if (userMenuOpen) closeUserMenu(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && userMenuOpen) closeUserMenu(); });
 
 async function start() {
   const { data } = await api("/api/admin/state");
@@ -1140,10 +1260,7 @@ async function refresh() {
     }
   }
   if (!overview) return;
-  const addresses = overview.addresses || [];
-  $("addrChip").replaceChildren(icon("link"), document.createTextNode(addresses[0] || "No network"));
-  $("addrChip").title = addresses.length ? "Devices connect at " + addresses.join(", ") : "Connect this computer to WiFi";
-  $("adminChip").replaceChildren(icon("shield"), document.createTextNode(overview.adminUser));
+  $("adminChip").replaceChildren(document.createTextNode(overview.adminUser), el("span", "chev", "▾"));
   renderBell();
 }
 
@@ -1274,14 +1391,6 @@ function appQr(address) {
 }
 
 // ---------------------------------------------------------------- dashboard
-const STAT_DEFS = [
-  { key: "total", label: "Total devices", icon: "devices", color: "--primary", soft: "--primary-soft" },
-  { key: "online", label: "Online", icon: "online", color: "--ok", soft: "--ok-soft" },
-  { key: "offline", label: "Offline", icon: "offline", color: "--muted", soft: "--bg" },
-  { key: "users", label: "Users", icon: "users", color: "--primary", soft: "--primary-soft" },
-  { key: "apps", label: "Blocked apps", icon: "ban", color: "--err", soft: "--err-soft" },
-  { key: "sites", label: "Blocked websites", icon: "globe", color: "--warn", soft: "--warn-soft" }
-];
 
 // ---------------------------------------------------------------- super admin
 // One wall of every connected phone; any screen can be watched live. The admin
@@ -1393,86 +1502,179 @@ async function setLiveViewMany(on) {
   update();
 }
 
+// One quiet page: a greeting with the counts, one chart for a chosen time, the devices
+// and a short feed. Adding a device opens a dialog instead of taking a column.
+const dash = { range: "7d", user: "", q: "" };
+let dashUsageKey = "";
+
+/** [from, to, previous from, previous to] for the chosen time; the previous span is as long. */
+function dashDates(range) {
+  if (range === "today") return [daysBack(0), daysBack(0), daysBack(1), daysBack(1)];
+  if (range === "yesterday") return [daysBack(1), daysBack(1), daysBack(2), daysBack(2)];
+  const n = range === "30d" ? 30 : 7;
+  return [daysBack(n - 1), daysBack(0), daysBack(2 * n - 1), daysBack(n)];
+}
+
+function greeting() {
+  const h = new Date().getHours();
+  return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+}
+
+function addDeviceDialog() {
+  const box = el("div");
+  connectSteps(box);
+  modal({ title: "Connect a device", body: box, confirmText: "Close", wide: true });
+}
+
+function dashDeviceRow(d) {
+  const row = el("div", "crow click");
+  row.tabIndex = 0;
+  row.append(
+    el("span", "sdot" + (d.online ? " on" : "")),
+    el("span", "cname", d.name),
+    el("span", "cmeta", (d.user ? d.user + " · " : "") + tr(isPc(d) ? "Computer" : "Phone")),
+    el("span", "cend", d.online ? tr("Online") : timeAgo(d.lastSeen))
+  );
+  const open = () => { location.hash = "#/devices/" + encodeURIComponent(d.id); };
+  row.onclick = open;
+  row.onkeydown = (e) => { if (e.key === "Enter") open(); };
+  return row;
+}
+
+/** Recent admin events, kept quiet: the same thing on the same day folds into one line. */
+function renderDashFeed(box, entries) {
+  box.replaceChildren();
+  const groups = [];
+  for (const e of entries) {
+    const key = [e.action, e.actor, e.result, e.target || "", e.deviceName || "", isoDay(new Date(e.t))].join("|");
+    const g = groups.find((x) => x.key === key);
+    if (g) g.n++;
+    else groups.push({ key, e, n: 1 });
+  }
+  if (!groups.length) { box.appendChild(el("p", "muted small", "No activity yet.")); return; }
+  for (const { e, n } of groups.slice(0, 7)) {
+    const failed = e.result === "failed";
+    const who = e.actor === "system" ? "Curbox" : e.actor;
+    const row = el("div", "crow");
+    const login = e.action === "admin_login" && !failed;
+    row.append(el("span", "sdot" + (failed ? " err" : login ? "" : " acc")));
+    if (login) {
+      row.append(el("span", "cname", who), el("span", "cmeta", n + " " + tr(n === 1 ? "sign-in" : "sign-ins")));
+    } else {
+      const text = (LOG_TEXT[e.action] || (() => e.action + " " + (e.target || "")))(e);
+      row.append(el("span", "cname", text), el("span", "cmeta", e.deviceName || who));
+      if (n > 1) row.append(el("span", "cend", "×" + n));
+    }
+    row.append(el("span", "cend", logTime(e.t)));
+    box.appendChild(row);
+  }
+}
+
 function mountDashboard(content) {
   setTitle("Dashboard");
-  const stats = el("div", "stats");
-  for (const s of STAT_DEFS) {
-    const c = el("div", "card stat");
-    const i = el("div", "icon");
-    i.style.background = "var(" + s.soft + ")";
-    i.style.color = "var(" + s.color + ")";
-    i.appendChild(icon(s.icon));
-    const value = el("div", "value", "0");
-    value.id = "stat_" + s.key;
-    c.append(i, value, el("div", "muted small", s.label));
-    stats.appendChild(c);
+  const hello = el("section", "dash-hello");
+  const left = el("div");
+  const h = el("h2");
+  h.append(el("span", "", greeting()), document.createTextNode(", " + overview.adminUser));
+  const summary = el("div", "summary");
+  summary.id = "dashSummary";
+  left.append(h, summary);
+  const tools = el("div", "tools");
+  const search = el("input");
+  search.type = "search";
+  search.placeholder = "Search devices or users";
+  search.setAttribute("aria-label", "Search devices or users");
+  search.value = dash.q;
+  search.oninput = () => { dash.q = search.value; updateDashboard(); };
+  tools.append(search, button("Add device", "primary", "plus", addDeviceDialog));
+  hello.append(left, tools);
+
+  const quick = el("div", "quick");
+  quick.append(
+    button("New user", "", "users", () => { location.hash = "#/users"; }),
+    button("Block an app", "", "ban", () => { location.hash = "#/devices"; }),
+    button("Block a website", "", "globe", () => { location.hash = "#/websites"; }),
+    button("Live screens", "", "eye", () => { location.hash = "#/live"; })
+  );
+
+  const chart = el("section", "card");
+  const head = el("div", "chart-head");
+  const totals = el("div");
+  const total = el("div", "bignum", "—");
+  total.id = "dashTotal";
+  const trend = el("div", "trend");
+  trend.id = "dashTrend";
+  totals.append(el("div", "klabel", "Screen time"), total, trend);
+  const ctrl = el("div", "ctrl");
+  const seg = el("div", "seg");
+  for (const [value, text] of [["today", "Today"], ["yesterday", "Yesterday"], ["7d", "7 days"], ["30d", "30 days"]]) {
+    const b = button(text, value === dash.range ? "on" : "", null, () => {
+      dash.range = value;
+      for (const other of seg.children) other.classList.toggle("on", other === b);
+      loadDashUsage(true);
+    });
+    seg.appendChild(b);
   }
+  const userSel = selectBox([["", "All users"]], dash.user, "User", (v) => { dash.user = v; loadDashUsage(true); });
+  userSel.id = "dashUser";
+  const csv = el("a", "btnlink ghost");
+  csv.id = "dashCsv";
+  csv.append(icon("download"), document.createTextNode("Export CSV"));
+  ctrl.append(seg, userSel, csv);
+  head.append(totals, ctrl);
+  const chartBox = el("div");
+  chartBox.id = "dashChart";
+  const topApps = el("div", "toplist");
+  topApps.id = "dashTopApps";
+  chart.append(head, chartBox, topApps);
+
   const grid = el("div", "grid2");
-  const devicesCard = card("Devices", "devices", "Phones and computers, online first.");
+  const devicesCard = card("Devices");
   const list = el("div");
   list.id = "dashDevices";
   devicesCard.appendChild(list);
-  const connectCard = card("Connect a device", "link", "Use this address on the phone or computer.");
-  const steps = el("div");
-  steps.id = "dashConnect";
-  connectCard.appendChild(steps);
-  grid.append(devicesCard, connectCard);
-
-  const usage = el("div", "grid2");
-  const left = el("div", "stack");
-  const top = card("Most screen time today", "users", "Click a user to see the apps they used.");
-  const topBox = el("div");
-  topBox.id = "dashTopUsers";
-  topBox.appendChild(el("p", "muted small", "Loading…"));
-  top.appendChild(topBox);
-  const chart = card("Screen time, last 7 days", "chart", "All devices added together.");
-  const chartBox = el("div");
-  chartBox.id = "dashChart";
-  chartBox.appendChild(el("p", "muted small", "Loading…"));
-  chart.appendChild(chartBox);
-  const today = card("Today per device", "devices");
-  const todayBox = el("div");
-  todayBox.id = "dashToday";
-  today.appendChild(todayBox);
-  left.append(top, chart, today);
-  const right = el("div", "stack");
-  const apps = card("Top apps today", "apps");
-  const appsBox = el("div");
-  appsBox.id = "dashApps";
-  apps.appendChild(appsBox);
-  const events = card("Recent events", "history");
+  const events = card("Recent");
   const eventsBox = el("div");
   eventsBox.id = "dashEvents";
-  const more = button("Open the activity log", "link", null, () => { location.hash = "#/activity"; });
-  events.append(eventsBox, more);
-  right.append(apps, events);
-  usage.append(left, right);
-  dashUsageAt = 0;
-  content.append(approvalCard(), stats, usage, grid);
+  events.append(eventsBox, button("Open the activity log", "link", null, () => { location.hash = "#/activity"; }));
+  grid.append(devicesCard, events);
+
+  dashUsageKey = "";
+  content.append(approvalCard(), hello, quick, chart, grid);
 }
 
 function updateDashboard() {
   const devices = overview.devices;
   const online = devices.filter((d) => d.online).length;
-  const values = {
-    total: devices.length, online, offline: devices.length - online, users: overview.users.length,
-    apps: devices.reduce((n, d) => n + d.blockedApps.length, 0),
-    sites: devices.reduce((n, d) => n + d.blockedSites.length, 0)
-  };
-  for (const [k, v] of Object.entries(values)) $("stat_" + k).textContent = v;
+  const sum = $("dashSummary");
+  if (sum && changed("dashSum", [devices.length, online, overview.users.length])) {
+    sum.replaceChildren(
+      el("b", "", String(devices.length)), document.createTextNode(" " + tr("devices") + " · "),
+      el("b", "", String(online)), document.createTextNode(" " + tr("online") + " · "),
+      el("b", "", String(overview.users.length)), document.createTextNode(" " + tr("users")));
+  }
+  const sel = $("dashUser");
+  if (sel && changed("dashUsers", overview.users.map((u) => u.username))) {
+    sel.replaceChildren(new Option("All users", ""), ...overview.users.map((u) => new Option(u.username, u.username)));
+    sel.value = overview.users.some((u) => u.username === dash.user) ? dash.user : "";
+    dash.user = sel.value;
+  }
   updateApprovals();
   loadDashUsage(false);
 
-  if (!changed("dash", [visibleDevices(), overview.addresses, tick()])) return;
+  if (!changed("dash", [visibleDevices(), tick(), dash.q])) return;
   const list = $("dashDevices");
   list.replaceChildren();
-  const sorted = [...devices].sort((a, b) => (b.online - a.online) || (b.lastSeen - a.lastSeen));
-  if (!sorted.length) list.appendChild(emptyState("devices", "No devices yet. Connect one with the address on the right."));
-  sorted.slice(0, 8).forEach((d) => list.appendChild(deviceRow(d)));
-  if (sorted.length > 8) {
-    list.appendChild(button("See all " + sorted.length + " devices", "link", null, () => { location.hash = "#/devices"; }));
+  const q = dash.q.trim().toLowerCase();
+  const shown = devices
+    .filter((d) => !q || d.name.toLowerCase().includes(q) || (d.user || "").toLowerCase().includes(q))
+    .sort((a, b) => (b.online - a.online) || (b.lastSeen - a.lastSeen));
+  if (!devices.length) list.appendChild(el("p", "muted small", "No devices yet. Use Add device."));
+  else if (!shown.length) list.appendChild(el("p", "muted small", "No devices match."));
+  shown.slice(0, 8).forEach((d) => list.appendChild(dashDeviceRow(d)));
+  if (shown.length > 8) {
+    list.appendChild(button("See all " + shown.length + " devices", "link", null, () => { location.hash = "#/devices"; }));
   }
-  connectSteps($("dashConnect"));
 }
 
 // ---------------------------------------------------------------- devices
@@ -1767,7 +1969,7 @@ function updateRemoved() {
   for (const r of recent) {
     const row = el("div", "row");
     const info = el("div", "grow");
-    info.append(el("div", "title", r.name), el("div", "tiny", r.user + " · Removed " + new Date(r.removedAt).toLocaleString()));
+    info.append(el("div", "title", r.name), el("div", "tiny", r.user + " · Removed " + new Date(r.removedAt).toLocaleString(LOCALE)));
     let state;
     if (r.releasedAt) state = pill("Released " + timeAgo(r.releasedAt).toLowerCase(), "ok", "check");
     else if (r.wasOnline && now - r.removedAt < 60000) state = pill("Waiting for the device", "warn");
@@ -1912,7 +2114,7 @@ function updateDevice() {
 }
 
 function focusOn(d) { return d.focusUntil && d.focusUntil > Date.now(); }
-function clockTime(ms) { return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+function clockTime(ms) { return new Date(ms).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" }); }
 
 // Live view: shows the phone screen as frames refreshed ~every 1.5s.
 function mountDevLiveView(panel) {
@@ -2172,7 +2374,7 @@ function updateDevOverview(d) {
     for (const m of log) {
       const row = el("div", "row msgrow");
       const info = el("div", "grow");
-      info.append(el("div", "text", m.text), el("div", "tiny", new Date(m.sentAt).toLocaleString() + (m.image ? " · " + tr("with a picture") : "")));
+      info.append(el("div", "text", m.text), el("div", "tiny", new Date(m.sentAt).toLocaleString(LOCALE) + (m.image ? " · " + tr("with a picture") : "")));
       row.append(info, m.deliveredAt ? pill("Shown " + timeAgo(m.deliveredAt).toLowerCase(), "ok", "check") : pill("Waiting for the phone", "warn"));
       box.appendChild(row);
     }
@@ -2189,7 +2391,7 @@ function updateDevOverview(d) {
     ["System", osText(d)],
     ["Curbox", d.appVersion || "Unknown"],
     ["Status", d.online ? "Online" : "Offline, last seen " + timeAgo(d.lastSeen).toLowerCase()],
-    ["Linked", d.linkedAt ? new Date(d.linkedAt).toLocaleString() : "Unknown"],
+    ["Linked", d.linkedAt ? new Date(d.linkedAt).toLocaleString(LOCALE) : "Unknown"],
     [isPc(d) ? "Programs" : "Apps", d.apps.length + " listed, " + d.blockedApps.length + " blocked"],
     ["Websites", d.blockedSites.length + " blocked"]
   ];
@@ -2514,8 +2716,8 @@ const LOG_ICON = {
 
 function logTime(ms) {
   const d = new Date(ms);
-  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  return d.toDateString() === new Date().toDateString() ? time : d.toLocaleDateString() + " " + time;
+  const time = d.toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? time : d.toLocaleDateString(LOCALE) + " " + time;
 }
 
 function renderLog(box, entries, showDevice) {
@@ -2601,9 +2803,10 @@ function fmtDur(ms) {
   return h ? h + "h " + (m % 60) + "m" : m + "m";
 }
 
+const WEEKDAYS = { en: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], uz: ["Yak", "Dush", "Sesh", "Chor", "Pay", "Jum", "Shan"] };
 function dayLabel(iso, many) {
   const d = new Date(iso + "T12:00:00");
-  return many ? String(d.getDate()) : d.toLocaleDateString([], { weekday: "short" });
+  return many ? String(d.getDate()) : WEEKDAYS[lang === "uz" ? "uz" : "en"][d.getDay()];
 }
 
 /** Simple bar chart drawn here, so the panel needs no chart library. values may hold null (no report). */
@@ -2737,66 +2940,51 @@ async function showUserApps(user, from, to) {
 // ---------------------------------------------------------------- dashboard usage
 let dashUsageAt = 0;
 
+/** Screen time for the chosen time and user, the same span before it for the trend, and the feed. */
 async function loadDashUsage(force) {
-  if (!force && Date.now() - dashUsageAt < 30000) return;
+  const key = dash.range + "|" + dash.user;
+  if (!force && key === dashUsageKey && Date.now() - dashUsageAt < 30000) return;
   dashUsageAt = Date.now();
-  const today = daysBack(0);
-  const [week, day, log] = await Promise.all([
-    api("/api/admin/usage?from=" + daysBack(6) + "&to=" + today),
-    api("/api/admin/usage?from=" + today + "&to=" + today),
+  dashUsageKey = key;
+  const [from, to, prevFrom, prevTo] = dashDates(dash.range);
+  const who = dash.user ? "&user=" + encodeURIComponent(dash.user) : "";
+  if ($("dashCsv")) $("dashCsv").href = "/api/admin/usage.csv?from=" + from + "&to=" + to + who;
+  const [cur, prev, log] = await Promise.all([
+    api("/api/admin/usage?from=" + from + "&to=" + to + who),
+    api("/api/admin/usage?from=" + prevFrom + "&to=" + prevTo + who),
     api("/api/admin/activity?range=7d")
   ]);
-  if (!$("dashChart") || route.page !== "dashboard") return;
-  if (week.status === 200) {
-    const w = week.data;
-    const anyData = w.devices.some((d) => d.hasData);
-    $("dashChart").replaceChildren(anyData
-      ? barChart(w.dailyTotal, w.dates.map((x) => dayLabel(x, false)), w.dates)
-      : emptyState("chart", "No data yet. Phones send usage every 5 minutes after they link."));
-    const list = $("dashToday");
-    list.replaceChildren();
-    const rows = w.devices.map((d) => ({ d, ms: d.daily[d.daily.length - 1] }))
-      .sort((a, b) => (b.ms || -1) - (a.ms || -1));
-    const max = Math.max(1, ...rows.map((r) => r.ms || 0));
-    if (!rows.length) list.appendChild(emptyState("devices", "No devices yet."));
-    rows.forEach((r) => list.appendChild(usageRow(r.d, r.ms, max, noUsageText(r.d))));
-  }
-  if (day.status === 200) {
-    const users = usageByUser(day.data).filter((u) => u.totalMs > 0).slice(0, 8);
-    const topBox = $("dashTopUsers");
+  if (!$("dashChart") || route.page !== "dashboard" || key !== dash.range + "|" + dash.user) return;
+  if (cur.status === 200) {
+    const c = cur.data;
+    const total = c.devices.reduce((n, d) => n + d.totalMs, 0);
+    $("dashTotal").textContent = fmtDur(total);
+    const before = prev.status === 200 ? prev.data.devices.reduce((n, d) => n + d.totalMs, 0) : 0;
+    const trend = $("dashTrend");
+    trend.className = "trend";
+    trend.textContent = "";
+    if (before > 0) {
+      const pct = Math.round(((total - before) / before) * 100);
+      trend.classList.toggle("up", pct > 0);
+      trend.classList.toggle("down", pct < 0);
+      trend.textContent = (pct > 0 ? "↑ " : pct < 0 ? "↓ " : "") + Math.abs(pct) + "% " + tr("vs the period before");
+    }
+    const box = $("dashChart");
+    if (!total) box.replaceChildren(el("p", "muted small", dash.range === "today" ? "No activity yet today." : "No activity in this time."));
+    else if (c.dates.length > 1) box.replaceChildren(barChart(c.dailyTotal, c.dates.map((x) => dayLabel(x, c.dates.length > 10)), c.dates));
+    else box.replaceChildren();
+    const topBox = $("dashTopApps");
     topBox.replaceChildren();
-    if (!users.length) topBox.appendChild(emptyState("users", "No screen time today yet."));
-    const topMax = Math.max(1, ...users.map((u) => u.totalMs));
-    users.forEach((u, i) => {
-      const row = el("div", "row click");
-      const info = el("div", "grow");
-      const meter = el("div", "meter");
-      const fill = el("span");
-      fill.style.width = Math.max(2, Math.round((u.totalMs / topMax) * 100)) + "%";
-      meter.appendChild(fill);
-      info.append(el("div", "title", u.user), el("div", "tiny", u.names.join(", ")), meter);
-      row.append(el("div", "rank", String(i + 1)), info, el("span", "value", fmtDur(u.totalMs)));
-      row.onclick = () => showUserApps(u.user, today, today);
-      topBox.appendChild(row);
-    });
-    const box = $("dashApps");
-    box.replaceChildren();
-    const apps = day.data.apps.slice(0, 6);
-    if (!apps.length) box.appendChild(emptyState("apps", "No app usage today yet."));
-    const max = Math.max(1, ...apps.map((a) => a.ms));
-    for (const a of apps) {
-      const row = el("div", "row");
-      const info = el("div", "grow");
-      const meter = el("div", "meter");
-      const fill = el("span");
-      fill.style.width = Math.max(2, Math.round((a.ms / max) * 100)) + "%";
-      meter.appendChild(fill);
-      info.append(el("div", "title", a.l), meter);
-      row.append(info, el("span", "value", fmtDur(a.ms)));
-      box.appendChild(row);
+    const apps = (c.apps || []).filter((a) => a.ms > 0).slice(0, 5);
+    if (apps.length) {
+      topBox.append(el("span", "klabel", "Top apps"), document.createTextNode("   "));
+      apps.forEach((a, i) => {
+        if (i) topBox.append(document.createTextNode("  ·  "));
+        topBox.append(el("b", "", a.l), document.createTextNode(" " + fmtDur(a.ms)));
+      });
     }
   }
-  if (log.status === 200) renderLog($("dashEvents"), log.data.entries.slice(0, 8), true);
+  if (log.status === 200) renderDashFeed($("dashEvents"), log.data.entries);
 }
 
 // ---------------------------------------------------------------- reports
@@ -2905,7 +3093,7 @@ async function loadReport(force) {
     : rep.user ? "User " + rep.user : "All devices";
   $("repPrintHead").replaceChildren(
     el("h1", "", "Curbox screen time report"),
-    el("p", "muted", scope + " · " + (from === to ? from : from + " to " + to) + " · Printed " + new Date().toLocaleString())
+    el("p", "muted", scope + " · " + (from === to ? from : from + " to " + to) + " · Printed " + new Date().toLocaleString(LOCALE))
   );
 
   const total = data.devices.reduce((n, d) => n + d.totalMs, 0);
@@ -3836,6 +4024,7 @@ function closeBell() {
 
 $("bellBtn").onclick = (e) => {
   e.stopPropagation();
+  closeUserMenu();
   if (bellOpen) { closeBell(); return; }
   bellOpen = true;
   memo.bell = "";
@@ -4187,7 +4376,7 @@ async function updateUsers() {
     del.setAttribute("aria-label", "Delete " + u.username);
     actions.append(button("Apps used", "ghost", "apps", () => showUserApps(u.username, daysBack(6), daysBack(0))),
       button("New password", "ghost", "key", () => newPassword(u)), del);
-    c.append(top, nums, chips, el("div", "tiny", tr("Added") + " " + (u.createdAt ? new Date(u.createdAt).toLocaleDateString() : "")), actions);
+    c.append(top, nums, chips, el("div", "tiny", tr("Added") + " " + (u.createdAt ? new Date(u.createdAt).toLocaleDateString(LOCALE) : "")), actions);
     body.appendChild(c);
   }
 }
@@ -4316,7 +4505,7 @@ function mountSettings(content) {
 
 function updateSettings() {
   $("codeState").replaceChildren(overview.releaseCodeSet
-    ? pill("Code is set" + (overview.releaseCodeSetAt ? " on " + new Date(overview.releaseCodeSetAt).toLocaleDateString() : ""), "ok", "check")
+    ? pill("Code is set" + (overview.releaseCodeSetAt ? " on " + new Date(overview.releaseCodeSetAt).toLocaleDateString(LOCALE) : ""), "ok", "check")
     : pill("No code yet. Devices cannot release themselves until you set one.", "warn"));
   $("codeClear").classList.toggle("hidden", !overview.releaseCodeSet);
   $("approveNew").checked = !!overview.approveNewDevices;
@@ -4352,7 +4541,6 @@ async function saveCode(clear) {
 // ---------------------------------------------------------------- go
 buildNav();
 renderPassToggle();
-$("logoutBtn").before(langButton());
 $("userModeBtn").after(langButton());
 startTranslation();
 start();
