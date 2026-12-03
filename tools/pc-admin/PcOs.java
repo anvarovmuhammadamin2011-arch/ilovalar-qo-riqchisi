@@ -54,8 +54,20 @@ interface PcOs {
     /** Starts the installed agent now, if the system knows it. */
     void startAgentService();
 
-    /** With admin rights, at agent start: makes the usage helper start at every sign in. */
-    void setUpUsageHelper(String appPath, Path usageDir);
+    /**
+     * With admin rights, at agent start: only the system and admins may change the agent's
+     * folder (its link, rules and usage); users may only read the public folder inside it.
+     */
+    void secureAgentDir(Path agentDir, Path publicDir);
+
+    /** With admin rights, at agent start: makes the helper start in every user's session. */
+    void setUpHelper(String appPath);
+
+    /** Asks the system to start the helper in the sessions of signed in users. */
+    void startHelpers();
+
+    /** Users with a desktop session right now, as {@link PcUser#userKey} names. */
+    Set<String> signedInUsers();
 
     /**
      * A process printing "pid|idle ms|program" every 5 seconds for the window in front,

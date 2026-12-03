@@ -1,6 +1,7 @@
 // "MBSI PC V3.exe": the one file to share with other computers.
-// A small window that installs the app for the current Windows user (no admin rights),
-// adds "MBSI PC" shortcuts and opens it. build-windows.ps1 compiles it with the C# compiler
+// A small window that installs the app for every user of this computer under Program Files
+// (admin rights, asked once by Windows), adds "MBSI PC" shortcuts and opens it. A school PC
+// needs this: students have no rights there, and the SYSTEM agent runs only trusted files. build-windows.ps1 compiles it with the C# compiler
 // that ships with Windows and embeds the app folder as app.zip.
 using System;
 using System.Diagnostics;
@@ -16,8 +17,8 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("MBSI")]
 [assembly: AssemblyProduct("MBSI PC")]
 [assembly: AssemblyCopyright("MBSI")]
-[assembly: AssemblyVersion("3.0.0.0")]
-[assembly: AssemblyFileVersion("3.0.0.0")]
+[assembly: AssemblyVersion("3.1.0.0")]
+[assembly: AssemblyFileVersion("3.1.0.0")]
 
 static class MbsiInstaller
 {
@@ -27,6 +28,7 @@ static class MbsiInstaller
     const string AppExe = "Curbox for PC.exe";
     const string ShortcutName = "MBSI PC";
     const string OldShortcutName = "Curbox for PC";
+    const string AgentTask = "Curbox for PC Agent";
 
     static Form form;
     static Label status;
@@ -59,7 +61,7 @@ static class MbsiInstaller
 
         Label about = new Label();
         about.Text = "Telefonlar va kompyuterlarni boshqarish dasturi.\n"
-            + "Bu kompyuterga oʻrnatiladi. Administrator huquqi kerak emas.";
+            + "Kompyuterdagi barcha foydalanuvchilar uchun oʻrnatiladi (administrator huquqi bilan).";
         about.AutoSize = false;
         about.Size = new Size(432, 48);
         about.Location = new Point(26, 66);
@@ -112,7 +114,9 @@ static class MbsiInstaller
 
     static void Install()
     {
-        string programs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs");
+        string programs = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        // Versions before 3.1 installed for one user only; that copy is replaced by this one.
+        string userCopy = Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"), AppFolder);
         string target = Path.Combine(programs, AppFolder);
         string staging = Path.Combine(programs, AppFolder + ".new");
         string old = Path.Combine(programs, AppFolder + ".old");
@@ -123,7 +127,10 @@ static class MbsiInstaller
             DeleteQuietly(old);
             Extract(staging);
 
+            // The agent runs the installed files; it starts again below.
+            RunQuietly("schtasks", "/End /TN \"" + AgentTask + "\"");
             StopRunningCopies(target);
+            StopRunningCopies(userCopy);
             if (Directory.Exists(target))
             {
                 if (!TryMove(target, old))
@@ -139,7 +146,11 @@ static class MbsiInstaller
             DeleteQuietly(old);
 
             string exe = Path.Combine(target, AppExe);
+            DeleteQuietly(userCopy);
+            RemoveUserShortcuts();
             MakeShortcuts(exe, target);
+            // A linked computer's agent task pointed at the old place: register it again here.
+            RunQuietly(exe, "--reinstall-agent");
             Done(exe);
         }
         catch (Exception ex)
@@ -177,7 +188,7 @@ static class MbsiInstaller
         }
     }
 
-    /** A running copy locks its files. The SYSTEM agent cannot be stopped without admin rights. */
+    /** A running copy locks its files: every user's helper, the admin page, the agent. */
     static void StopRunningCopies(string target)
     {
         string prefix = Path.GetFullPath(target) + Path.DirectorySeparatorChar;
@@ -185,8 +196,10 @@ static class MbsiInstaller
         {
             try
             {
-                string file = p.MainModule.FileName;
-                if (file.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                string file = null;
+                // Another user's process may not show its path; with this exe name it is ours.
+                try { file = p.MainModule.FileName; } catch (Exception) { }
+                if (file == null || file.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 {
                     p.Kill();
                     p.WaitForExit(5000);
@@ -224,11 +237,44 @@ static class MbsiInstaller
         catch (Exception) { }
     }
 
-    static void MakeShortcuts(string exe, string workDir)
+    static int RunQuietly(string file, string arguments)
+    {
+        try
+        {
+            ProcessStartInfo info = new ProcessStartInfo(file, arguments);
+            info.UseShellExecute = false;
+            info.CreateNoWindow = true;
+            using (Process p = Process.Start(info))
+            {
+                if (!p.WaitForExit(120000)) return -1;
+                return p.ExitCode;
+            }
+        }
+        catch (Exception) { return -1; }
+    }
+
+    /** Shortcuts the per-user versions left for the admin who installed them. */
+    static void RemoveUserShortcuts()
     {
         string[] places = {
             Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
             Environment.GetFolderPath(Environment.SpecialFolder.Programs)
+        };
+        foreach (string place in places)
+        {
+            foreach (string name in new string[] { ShortcutName, OldShortcutName })
+            {
+                try { File.Delete(Path.Combine(place, name + ".lnk")); } catch (Exception) { }
+            }
+        }
+    }
+
+    static void MakeShortcuts(string exe, string workDir)
+    {
+        // For every user of this computer.
+        string[] places = {
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms)
         };
         Type shellType = Type.GetTypeFromProgID("WScript.Shell");
         object shell = Activator.CreateInstance(shellType);
@@ -272,7 +318,7 @@ static class MbsiInstaller
             installedExe = exe;
             bar.Value = 100;
             status.ForeColor = Color.FromArgb(0, 120, 60);
-            status.Text = "Tayyor! Ish stolida \"MBSI PC\" yorligʻi paydo boʻldi.";
+            status.Text = "Tayyor! Barcha foydalanuvchilarning ish stolida \"MBSI PC\" yorligʻi paydo boʻldi.";
             main.Text = "Ochish";
             main.Enabled = true;
             close.Text = "Yopish";

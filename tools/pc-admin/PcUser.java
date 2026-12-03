@@ -72,7 +72,7 @@ final class PcUser {
     static final String MODE_ADMIN = "admin";
     static final String MODE_USER = "user";
     static final String MODE_NONE = "none";
-    static final String APP_VERSION = "3.0.0 (PC)";
+    static final String APP_VERSION = "3.1.0 (PC)";
     static final int AGENT_PORT = CurboxAdmin.envInt("CURBOX_AGENT_PORT", 8788);
     static final int SETUP_PORT = CurboxAdmin.envInt("CURBOX_SETUP_PORT", 8789);
     static final int DEFAULT_ADMIN_PORT = 8787;
@@ -411,7 +411,7 @@ final class PcUser {
 
     static void setupChoose(HttpExchange ex) throws IOException {
         String role = CurboxAdmin.str(CurboxAdmin.readJsonObject(ex), "role");
-        if (MODE_ADMIN.equals(role) && Files.exists(linkFile())) {
+        if (MODE_ADMIN.equals(role) && isManaged()) {
             // A managed computer leaves management with the admin's code first.
             CurboxAdmin.sendJson(ex, 409, CurboxAdmin.error("managed"));
             return;
@@ -530,7 +530,7 @@ final class PcUser {
                 return;
             }
             writeMode(MODE_USER);
-            startTracker();
+            startHelper();
             try {
                 Files.deleteIfExists(pendingFile());
             } catch (IOException ignored) {
@@ -566,78 +566,16 @@ final class PcUser {
         }
     }
 
-    // ------------------------------------------------------------ usage helper (A3)
+    // ------------------------------------------------------------ usage (counted by PcHelper, kept by the agent)
 
-    static final long TRACK_SAMPLE_MS = 5_000L;
-    static final long TRACK_IDLE_MS = 120_000L;
     static final long USAGE_SEND_MS = 5 * 60_000L;
     static volatile long lastUsageMs = 0L;
     static volatile int failedSyncs = 0;
     static volatile boolean hostsOk = true;
 
-    /** Shared by every Windows user on this PC; the agent reads it. */
+    /** One file per user, written only by the agent. */
     static Path usageDir() {
         return agentDir().resolve("usage");
-    }
-
-    /**
-     * The usage helper. Windows starts it at sign in for each user, because the SYSTEM agent
-     * cannot see which window is in front. Counts 5 seconds for the program in front,
-     * skips time with no keyboard or mouse use for 2 minutes, and saves once a minute.
-     */
-    static void runTracker() throws IOException, InterruptedException {
-        Files.createDirectories(CurboxAdmin.DATA_DIR);
-        java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(
-            CurboxAdmin.DATA_DIR.resolve("usage-helper.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-        if (channel.tryLock() == null) {
-            System.out.println("The usage helper is already running for this user.");
-            channel.close();
-            return;
-        }
-        if (CurboxAdmin.PACKAGED) CurboxAdmin.redirectLogs(CurboxAdmin.DATA_DIR, "curbox-usage.log");
-        String user = System.getProperty("user.name", "user").toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9._-]", "_");
-        Path out = usageDir().resolve(user + ".json");
-        Map<String, Map<String, Long>> days = readUsageFile(out);
-        System.out.println("Usage helper running. Saving to " + out);
-        long lastSave = System.currentTimeMillis();
-        while (true) {
-            Process p = os().frontWindowReader()
-                .redirectErrorStream(true)
-                .start();
-            Thread stopReader = new Thread(p::destroyForcibly);
-            Runtime.getRuntime().addShutdownHook(stopReader);
-            try (java.io.BufferedReader reader = new java.io.BufferedReader(
-                new java.io.InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    String[] parts = line.trim().split("\\|", -1);
-                    if (parts.length != 3) continue;
-                    long idle;
-                    try {
-                        idle = Long.parseLong(parts[1]);
-                    } catch (NumberFormatException e) {
-                        continue;
-                    }
-                    String program = parts[2].trim();
-                    if (!program.isEmpty() && idle < TRACK_IDLE_MS) {
-                        String exe = os().usageKey(program);
-                        if (!os().idleFrontPrograms().contains(exe)) {
-                            days.computeIfAbsent(LocalDate.now().toString(), k -> new java.util.TreeMap<>())
-                                .merge(exe, TRACK_SAMPLE_MS, Long::sum);
-                        }
-                    }
-                    long now = System.currentTimeMillis();
-                    if (now - lastSave >= 60_000L) {
-                        lastSave = now;
-                        saveUsageFile(out, user, days);
-                    }
-                }
-            }
-            Runtime.getRuntime().removeShutdownHook(stopReader);
-            saveUsageFile(out, user, days);
-            System.out.println("The front window reader stopped; starting it again in 30 seconds.");
-            Thread.sleep(30_000L);
-        }
     }
 
     static Map<String, Map<String, Long>> readUsageFile(Path file) {
@@ -729,34 +667,223 @@ final class PcUser {
         return out;
     }
 
-    /**
-     * Run by the agent (SYSTEM) at start: makes the shared usage folder writable for
-     * Windows users and starts the helper at every sign in. Only for the installed app.
-     */
-    static void setUpUsageHelper() {
-        if (!CurboxAdmin.PACKAGED) return;
-        try {
-            Files.createDirectories(usageDir());
-        } catch (IOException e) {
-            System.out.println("Could not create " + usageDir() + ": " + e);
-            return;
-        }
-        os().setUpUsageHelper(CurboxAdmin.APP_PATH, usageDir());
+    /** Run by the agent at start: the helper starts in every user's session. Only for the installed app. */
+    static void setUpHelper() {
+        if (!CurboxAdmin.PACKAGED || DRY_RUN) return;
+        os().setUpHelper(CurboxAdmin.APP_PATH);
     }
 
     /** Starts the helper in this user's session now, instead of at the next sign in. */
-    static void startTracker() {
+    static void startHelper() {
         if (!CurboxAdmin.PACKAGED) return;
         try {
-            new ProcessBuilder(CurboxAdmin.APP_PATH, "--tracker").start();
+            new ProcessBuilder(CurboxAdmin.APP_PATH, "--helper").start();
         } catch (IOException e) {
-            System.out.println("Could not start the usage helper: " + e);
+            System.out.println("Could not start the helper: " + e);
         }
+    }
+
+    // ------------------------------------------------------------ helper channel (agent side)
+
+    /** A helper silent this long counts as gone: the agent counts the time and starts it again. */
+    static final long HELPER_STALE_MS = 2 * 60_000L;
+    static final long HELPER_RESTART_MS = 5 * 60_000L;
+    static final long HELPER_CHECK_MS = 60_000L;
+    /** Usage key for time a user was signed in with no helper counting. */
+    static final String UNTRACKED = "untracked";
+    /** Most one report may add for one program: a little more than the helper's report interval. */
+    static final long MAX_REPORT_MS = 15 * 60_000L;
+    static final java.util.regex.Pattern USAGE_KEY = java.util.regex.Pattern.compile("[a-z0-9 ._+()-]{1,120}");
+    static final java.util.regex.Pattern DATE = java.util.regex.Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
+
+    static volatile String helperKey = null;
+    static volatile boolean helpersOk = true;
+    static volatile long agentStartedMs = 0L;
+    static volatile long lastHelperStartMs = 0L;
+    static final Map<String, Long> helperSeen = new ConcurrentHashMap<>();
+    static final Map<String, Long> helperSeq = new ConcurrentHashMap<>();
+    static final Object USAGE_LOCK = new Object();
+
+    /** The only part of the agent's folder users may read. */
+    static Path publicDir() {
+        return agentDir().resolve("public");
+    }
+
+    static Path helperKeyFile() {
+        return publicDir().resolve("helper.key");
+    }
+
+    /** Says "this computer is managed" to the user side, which cannot read the link itself. */
+    static Path managedMarker() {
+        return publicDir().resolve("managed");
+    }
+
+    /** "PC\\Ali" or "ali" -> "ali": the same name from the helper and from the system. */
+    static String userKey(String name) {
+        String n = name == null ? "" : name.trim();
+        n = n.substring(Math.max(n.lastIndexOf('\\'), n.lastIndexOf('/')) + 1);
+        return CurboxAdmin.limit(n.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9._-]", "_"), 64);
+    }
+
+    static void newHelperKey() throws IOException {
+        String key = CurboxAdmin.randomHex(24);
+        Files.createDirectories(publicDir());
+        writeAtomic(helperKeyFile(), key);
+        helperKey = key;
+    }
+
+    static void markManaged(boolean managed) {
+        try {
+            if (managed) {
+                Files.createDirectories(publicDir());
+                writeAtomic(managedMarker(), "1");
+            } else {
+                Files.deleteIfExists(managedMarker());
+            }
+        } catch (IOException e) {
+            System.out.println("Could not mark the computer as managed: " + e);
+        }
+    }
+
+    /** True on a linked computer, read as a normal user. */
+    static boolean isManaged() {
+        if (Files.exists(managedMarker()) || Files.exists(linkFile())) return true;
+        Map<String, Object> state = agentState();
+        return state != null && Boolean.TRUE.equals(state.get("linked"));
+    }
+
+    /**
+     * Only a program on this computer that can read the helper key gets in. A web page cannot:
+     * it sends an Origin, and it cannot set the key header without the agent's permission.
+     */
+    static boolean helperAllowed(HttpExchange ex) {
+        if (!ex.getRemoteAddress().getAddress().isLoopbackAddress()) return false;
+        String host = CurboxAdmin.header(ex, "Host");
+        if (!host.equals("127.0.0.1:" + AGENT_PORT) && !host.equals("localhost:" + AGENT_PORT)) return false;
+        if (!CurboxAdmin.header(ex, "Origin").isEmpty()) return false;
+        String key = helperKey;
+        String given = CurboxAdmin.header(ex, "X-Helper-Key");
+        return key != null && !given.isEmpty()
+            && java.security.MessageDigest.isEqual(key.getBytes(StandardCharsets.UTF_8), given.getBytes(StandardCharsets.UTF_8));
+    }
+
+    static void handleHelper(HttpExchange ex, String path) throws IOException {
+        if (!helperAllowed(ex)) {
+            CurboxAdmin.sendJson(ex, 403, CurboxAdmin.error("forbidden"));
+            return;
+        }
+        String method = ex.getRequestMethod();
+        long now = System.currentTimeMillis();
+        if ("GET".equals(method) && "/helper/poll".equals(path)) {
+            String user = userKey(CurboxAdmin.query(ex).getOrDefault("user", ""));
+            if (user.isEmpty()) throw new IllegalArgumentException("No user");
+            helperSeen.put(user, now);
+            Map<String, Object> out = CurboxAdmin.ok();
+            out.put("linked", readLinkSnapshot() != null);
+            out.put("state", syncState);
+            CurboxAdmin.sendJson(ex, 200, out);
+            return;
+        }
+        if ("POST".equals(method) && "/helper/usage".equals(path)) {
+            Map<String, Object> body = CurboxAdmin.readJsonObject(ex);
+            String user = userKey(CurboxAdmin.str(body, "user"));
+            String id = CurboxAdmin.str(body, "helperId");
+            long seq = CurboxAdmin.num(body, "seq");
+            if (user.isEmpty() || !id.matches("[0-9a-f]{1,40}") || seq <= 0) throw new IllegalArgumentException("Bad report");
+            // A report sent again after a lost answer is not counted twice.
+            Long last = helperSeq.get(id);
+            if (last == null || seq > last) {
+                helperSeq.put(id, seq);
+                addUsage(user, body.get("days"));
+            }
+            helperSeen.put(user, now);
+            CurboxAdmin.sendJson(ex, 200, CurboxAdmin.ok());
+            return;
+        }
+        CurboxAdmin.sendJson(ex, 404, CurboxAdmin.error("not_found"));
+    }
+
+    static Map<String, Object> readLinkSnapshot() {
+        synchronized (AGENT_LOCK) {
+            return link;
+        }
+    }
+
+    /** Adds a helper's report {date: {program: ms}} to the user's file; only today and the two days before. */
+    static void addUsage(String user, Object rawDays) {
+        if (!(rawDays instanceof Map)) throw new IllegalArgumentException("Bad days");
+        LocalDate today = LocalDate.now();
+        Map<String, Map<String, Long>> add = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> day : ((Map<?, ?>) rawDays).entrySet()) {
+            String date = String.valueOf(day.getKey());
+            if (!DATE.matcher(date).matches() || !(day.getValue() instanceof Map)) continue;
+            LocalDate d;
+            try {
+                d = LocalDate.parse(date);
+            } catch (Exception e) {
+                continue;
+            }
+            if (d.isAfter(today) || d.isBefore(today.minusDays(2))) continue;
+            for (Map.Entry<?, ?> app : ((Map<?, ?>) day.getValue()).entrySet()) {
+                String key = String.valueOf(app.getKey()).toLowerCase(Locale.ROOT);
+                if (!USAGE_KEY.matcher(key).matches() || !(app.getValue() instanceof Number)) continue;
+                long ms = Math.max(0L, Math.min(MAX_REPORT_MS, ((Number) app.getValue()).longValue()));
+                if (ms > 0) add.computeIfAbsent(date, k -> new LinkedHashMap<>()).merge(key, ms, Long::sum);
+            }
+        }
+        if (add.isEmpty()) return;
+        synchronized (USAGE_LOCK) {
+            Path file = usageDir().resolve(user + ".json");
+            Map<String, Map<String, Long>> days = readUsageFile(file);
+            add.forEach((date, apps) -> {
+                Map<String, Long> into = days.computeIfAbsent(date, k -> new java.util.TreeMap<>());
+                apps.forEach((key, ms) -> {
+                    if (into.size() < 300 || into.containsKey(key)) into.merge(key, ms, Long::sum);
+                });
+            });
+            saveUsageFile(file, user, days);
+        }
+    }
+
+    /**
+     * Every minute: a signed in user whose helper is silent gets the minute counted as
+     * "untracked" (closing the helper does not stop the clock), and the helpers are started again.
+     */
+    static void checkHelpers() {
+        long now = System.currentTimeMillis();
+        if (now - agentStartedMs < HELPER_STALE_MS) return; // helpers have not had time to say hello
+        boolean ok = true;
+        boolean linked = readLinkSnapshot() != null;
+        for (String user : os().signedInUsers()) {
+            Long seen = helperSeen.get(user);
+            if (seen != null && now - seen <= HELPER_STALE_MS) continue;
+            ok = false;
+            if (linked) {
+                Map<String, Object> minute = new LinkedHashMap<>();
+                Map<String, Object> apps = new LinkedHashMap<>();
+                apps.put(UNTRACKED, HELPER_CHECK_MS);
+                minute.put(LocalDate.now().toString(), apps);
+                addUsage(user, minute);
+            }
+        }
+        if (ok != helpersOk) System.out.println(ok ? "Every signed in user has a helper." : "A signed in user has no helper.");
+        helpersOk = ok;
+        if (!ok && !DRY_RUN && CurboxAdmin.PACKAGED && now - lastHelperStartMs >= HELPER_RESTART_MS) {
+            lastHelperStartMs = now;
+            os().startHelpers();
+        }
+    }
+
+    /** Elevated, from the installer: a linked computer's agent task moves to the new install. */
+    static int reinstallAgent() {
+        if (CurboxAdmin.APP_PATH == null) return 2;
+        if (!Files.exists(linkFile())) return 0;
+        return os().installAgentService(CurboxAdmin.APP_PATH, agentDir());
     }
 
     /** Desktop shortcut on a managed PC: show the agent's status, or sign in again if needed. */
     static void openUserWindow() {
-        startTracker();
+        startHelper();
         Map<String, Object> state = agentState();
         if (state == null) {
             os().startAgentService();
@@ -811,6 +938,7 @@ final class PcUser {
                 link = null;
             }
             Files.deleteIfExists(linkFile());
+            markManaged(false);
             applyRules();
             syncState = "removed";
             System.out.println("Released with the admin's code; blocks lifted.");
@@ -845,7 +973,12 @@ final class PcUser {
 
     static void runAgent() throws IOException {
         Files.createDirectories(agentDir());
+        Files.createDirectories(usageDir());
+        Files.createDirectories(publicDir());
+        if (CurboxAdmin.PACKAGED && !DRY_RUN) os().secureAgentDir(agentDir(), publicDir());
         if (CurboxAdmin.PACKAGED) CurboxAdmin.redirectLogs(agentDir(), "curbox-agent.log");
+        agentStartedMs = System.currentTimeMillis();
+        newHelperKey();
         HttpServer server;
         try {
             server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), AGENT_PORT), 0);
@@ -861,14 +994,16 @@ final class PcUser {
             link = readLink();
         }
         syncState = link == null ? "not_linked" : "starting";
+        markManaged(link != null);
         safely("apply rules", PcUser::applyRules);
-        safely("usage helper setup", PcUser::setUpUsageHelper);
+        safely("helper setup", PcUser::setUpHelper);
 
-        ScheduledExecutorService timer = Executors.newScheduledThreadPool(2);
+        ScheduledExecutorService timer = Executors.newScheduledThreadPool(3);
         // A thrown error would silently stop a scheduled task, so each run is guarded.
         timer.scheduleWithFixedDelay(() -> safely("sync", PcUser::sync), 0, SYNC_MS, TimeUnit.MILLISECONDS);
         timer.scheduleWithFixedDelay(() -> safely("enforce", PcUser::enforce), 1000, ENFORCE_MS, TimeUnit.MILLISECONDS);
         timer.scheduleWithFixedDelay(() -> safely("schedules", PcUser::applyRules), 30, 30, TimeUnit.SECONDS);
+        timer.scheduleWithFixedDelay(() -> safely("helpers", PcUser::checkHelpers), HELPER_CHECK_MS, HELPER_CHECK_MS, TimeUnit.MILLISECONDS);
         System.out.println("Agent running. Linked: " + (link != null) + ". Hosts: " + hostsFile());
     }
 
@@ -920,7 +1055,7 @@ final class PcUser {
         if (sendPrograms) {
             Map<String, Object> protection = new LinkedHashMap<>();
             protection.put("agent", true);
-            protection.put("usageHelper", collectUsage() != null);
+            protection.put("usageHelper", helpersOk);
             protection.put("hostsFile", hostsOk);
             body.put("protection", protection);
         }
@@ -947,6 +1082,7 @@ final class PcUser {
                 link = null;
             }
             Files.deleteIfExists(linkFile());
+            markManaged(false);
             applyRules();
             syncState = "removed";
             System.out.println("Removed by the admin; blocks lifted.");
@@ -1196,6 +1332,11 @@ final class PcUser {
 
     static void handleAgent(HttpExchange ex) throws IOException {
         try {
+            String requested = ex.getRequestURI().getPath();
+            if (requested.startsWith("/helper/")) {
+                handleHelper(ex, requested);
+                return;
+            }
             if (!isLocalRequest(ex, AGENT_PORT)) {
                 CurboxAdmin.sendJson(ex, 403, CurboxAdmin.error("forbidden"));
                 return;

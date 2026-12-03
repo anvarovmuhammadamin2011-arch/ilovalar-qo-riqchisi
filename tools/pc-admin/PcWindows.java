@@ -21,6 +21,10 @@ final class PcWindows implements PcOs {
     static final String TASK_NAME = "Curbox for PC Agent";
     static final String RUN_KEY = "HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     static final String RUN_VALUE = "Curbox for PC usage";
+    static final String HELPER_TASK = "MBSI Helper";
+    static final String SID_SYSTEM = "*S-1-5-18";
+    static final String SID_ADMINS = "*S-1-5-32-544";
+    static final String SID_USERS = "*S-1-5-32-545";
 
     /** Never closed, even when an admin blocks them: Windows needs them, or Curbox does. */
     static final Set<String> ESSENTIAL = Set.of(
@@ -175,14 +179,8 @@ final class PcWindows implements PcOs {
     @Override
     public int installAgentService(String appPath, Path agentDir) {
         try {
-            // Task Scheduler reads UTF-16 little endian with a byte order mark.
             Path xml = agentDir.resolve("agent-task.xml");
-            byte[] body = taskXml(appPath).getBytes(StandardCharsets.UTF_16LE);
-            byte[] withBom = new byte[body.length + 2];
-            withBom[0] = (byte) 0xFF;
-            withBom[1] = (byte) 0xFE;
-            System.arraycopy(body, 0, withBom, 2, body.length);
-            Files.write(xml, withBom);
+            writeUtf16(xml, taskXml(appPath));
             // Restart a running agent so it reads the new link.
             CurboxAdmin.runQuietly("schtasks", "/End", "/TN", TASK_NAME);
             if (CurboxAdmin.runQuietly("schtasks", "/Create", "/TN", TASK_NAME, "/XML", xml.toString(), "/F") != 0) return 4;
@@ -225,16 +223,91 @@ final class PcWindows implements PcOs {
             + "</Task>\r\n";
     }
 
-    /** Makes the shared usage folder writable for Windows users and starts the helper at every sign in. */
+    /**
+     * SIDs, so this works in every Windows language. Children first go back to inheriting,
+     * which also drops the Users write right that versions before 3.1 gave the usage folder.
+     */
     @Override
-    public void setUpUsageHelper(String appPath, Path usageDir) {
-        // S-1-5-32-545 is the local Users group, whatever the Windows language.
-        CurboxAdmin.runQuietly("icacls", usageDir.toString(), "/grant", "*S-1-5-32-545:(OI)(CI)M");
-        String value = "\"" + appPath + "\" --tracker";
+    public void secureAgentDir(Path agentDir, Path publicDir) {
+        CurboxAdmin.runQuietly("icacls", agentDir.resolve("*").toString(), "/reset", "/T", "/C", "/Q");
+        CurboxAdmin.runQuietly("icacls", agentDir.toString(), "/inheritance:r", "/grant:r",
+            SID_SYSTEM + ":(OI)(CI)F", SID_ADMINS + ":(OI)(CI)F", "/Q");
+        CurboxAdmin.runQuietly("icacls", publicDir.toString(), "/grant", SID_USERS + ":(OI)(CI)RX", "/Q");
+    }
+
+    /**
+     * Two ways in, so a closed helper comes back: the machine Run key at every sign in, and a
+     * task for the Users group that the agent can start again for signed in users.
+     */
+    @Override
+    public void setUpHelper(String appPath) {
+        String value = "\"" + appPath + "\" --helper";
         String script = "New-ItemProperty -Path '" + RUN_KEY + "' -Name '" + RUN_VALUE + "' -Value '"
             + value.replace("'", "''") + "' -PropertyType String -Force | Out-Null";
         String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
         CurboxAdmin.runQuietly("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded);
+        try {
+            Path xml = PcUser.agentDir().resolve("helper-task.xml");
+            writeUtf16(xml, helperTaskXml(appPath));
+            CurboxAdmin.runQuietly("schtasks", "/Create", "/TN", HELPER_TASK, "/XML", xml.toString(), "/F");
+        } catch (IOException e) {
+            System.out.println("Helper task failed: " + e);
+        }
+    }
+
+    @Override
+    public void startHelpers() {
+        CurboxAdmin.runQuietly("schtasks", "/Run", "/TN", HELPER_TASK);
+    }
+
+    /** The owner of each Explorer, the Windows desktop, is a signed in user. */
+    @Override
+    public Set<String> signedInUsers() {
+        Set<String> users = new java.util.TreeSet<>();
+        ProcessHandle.allProcesses().forEach(process -> {
+            try {
+                ProcessHandle.Info info = process.info();
+                if (!info.command().isPresent() || !info.user().isPresent()) return;
+                String exe = Paths.get(info.command().get()).getFileName().toString().toLowerCase(Locale.ROOT);
+                if ("explorer.exe".equals(exe)) users.add(PcUser.userKey(info.user().get()));
+            } catch (Exception ignored) {
+                // A process that ended or cannot be read.
+            }
+        });
+        users.remove("");
+        return users;
+    }
+
+    static String helperTaskXml(String exe) {
+        String command = exe.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        return "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n"
+            + "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n"
+            + "  <RegistrationInfo><Description>MBSI: counts use and shows the admin's messages for each signed in user.</Description></RegistrationInfo>\r\n"
+            + "  <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>\r\n"
+            + "  <Principals><Principal id=\"Users\"><GroupId>S-1-5-32-545</GroupId><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>\r\n"
+            + "  <Settings>\r\n"
+            + "    <MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy>\r\n"
+            + "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n"
+            + "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n"
+            + "    <AllowHardTerminate>true</AllowHardTerminate>\r\n"
+            + "    <StartWhenAvailable>true</StartWhenAvailable>\r\n"
+            + "    <AllowStartOnDemand>true</AllowStartOnDemand>\r\n"
+            + "    <Enabled>true</Enabled>\r\n"
+            + "    <Hidden>true</Hidden>\r\n"
+            + "    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\r\n"
+            + "  </Settings>\r\n"
+            + "  <Actions Context=\"Users\"><Exec><Command>" + command + "</Command><Arguments>--helper</Arguments></Exec></Actions>\r\n"
+            + "</Task>\r\n";
+    }
+
+    /** Task Scheduler reads UTF-16 little endian with a byte order mark. */
+    static void writeUtf16(Path file, String text) throws IOException {
+        byte[] body = text.getBytes(StandardCharsets.UTF_16LE);
+        byte[] withBom = new byte[body.length + 2];
+        withBom[0] = (byte) 0xFF;
+        withBom[1] = (byte) 0xFE;
+        System.arraycopy(body, 0, withBom, 2, body.length);
+        Files.write(file, withBom);
     }
 
     @Override

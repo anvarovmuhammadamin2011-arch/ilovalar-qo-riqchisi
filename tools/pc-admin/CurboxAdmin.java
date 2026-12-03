@@ -160,9 +160,14 @@ public class CurboxAdmin {
             PcUser.runAgent();
             return;
         }
-        // Usage helper, started at Windows sign in for each user.
-        if (flags.contains("--tracker")) {
-            PcUser.runTracker();
+        // The helper in each user's session (--tracker: its name before 3.1, still in old Run keys).
+        if (flags.contains("--helper") || flags.contains("--tracker")) {
+            PcHelper.run();
+            return;
+        }
+        // Elevated, from the installer: a linked computer's agent task moves to the new install.
+        if (flags.contains("--reinstall-agent")) {
+            System.exit(PcUser.reinstallAgent());
             return;
         }
         // One time elevated step that registers the agent with Windows.

@@ -19,6 +19,7 @@ final class PcSelfTest {
         schedules();
         windowsNames();
         programList();
+        userNames();
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
@@ -68,6 +69,13 @@ final class PcSelfTest {
         byKey.put("steam.exe", "Steam");
         List<Map<String, Object>> list = PcUser.programList(byKey);
         check("program list sorted by label", list.get(0).get("p").equals("chrome.exe") && list.get(2).get("l").equals("Zoom"));
+    }
+
+    static void userNames() {
+        check("user key drops the computer name", PcUser.userKey("SCHOOL-PC\\Ali").equals("ali"));
+        check("user key keeps a plain name", PcUser.userKey("ali").equals("ali"));
+        check("user key makes odd names safe", PcUser.userKey("Ali Valiyev").equals("ali_valiyev"));
+        check("user key of nothing is empty", PcUser.userKey(null).isEmpty());
     }
 
     static Map<String, Object> schedule(List<Integer> days, String start, String end) {

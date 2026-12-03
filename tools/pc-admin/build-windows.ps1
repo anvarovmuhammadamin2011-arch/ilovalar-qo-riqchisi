@@ -14,7 +14,7 @@ param([switch]$Install)
 
 $ErrorActionPreference = 'Stop'
 $AppName = 'Curbox for PC'
-$Version = '3.0.0'
+$Version = '3.1.0'
 $Here = $PSScriptRoot
 
 function Find-Jdk {
@@ -157,7 +157,7 @@ Write-Host "Zip:   $Zip"
 $Csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $Mbsi = Join-Path $Dist 'MBSI PC V3.exe'
 if (Test-Path $Mbsi) { Remove-Item $Mbsi -Force }
-& $Csc /nologo /target:winexe /codepage:65001 /optimize+ "/out:$Mbsi" "/win32icon:$(Join-Path $Here 'favicon.ico')" `
+& $Csc /nologo /target:winexe /codepage:65001 /optimize+ "/out:$Mbsi" "/win32icon:$(Join-Path $Here 'favicon.ico')" "/win32manifest:$(Join-Path $Here 'MbsiInstaller.manifest')" `
     /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll `
     "/resource:$(Join-Path $Share 'app.zip'),app.zip" (Join-Path $Here 'MbsiInstaller.cs')
 if ($LASTEXITCODE -ne 0) { throw 'csc failed to make MBSI PC V3.exe' }
