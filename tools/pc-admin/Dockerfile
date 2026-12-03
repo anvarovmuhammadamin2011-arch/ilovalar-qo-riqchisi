@@ -1,5 +1,5 @@
 # MBSI server in a container, for Render (see render.yaml at the repository root).
-# Build context: tools/pc-admin.
+# Build context: tools/pc-admin. Works the same on any host that runs Docker.
 FROM eclipse-temurin:17-jdk AS build
 WORKDIR /src
 COPY *.java admin.html user.html logo.png favicon.ico ./
@@ -9,18 +9,27 @@ RUN mkdir -p classes/web \
  && cp admin.html user.html logo.png favicon.ico classes/web/ \
  && jar --create --file mbsi-server.jar --main-class CurboxAdmin -C classes .
 
+# The Linux computer app (mbsi_amd64.deb), built from the same code on every deploy, so the
+# download is always the current version. A failure here only leaves the .deb out.
+FROM eclipse-temurin:17-jdk AS linux
+WORKDIR /src
+COPY *.java admin.html user.html logo.png favicon.ico build-linux.sh ./
+RUN (sed -i 's/\r$//' build-linux.sh && bash build-linux.sh) || echo "Linux package was not built"; mkdir -p dist
+
 FROM eclipse-temurin:17-jre
 WORKDIR /app
 COPY --from=build /src/mbsi-server.jar ./
 COPY server/mbsi.apk ./mbsi.apk
 # The Windows installer, served at /download/mbsi-pc.exe from the data folder.
 COPY server/MBSI-PC-Setup.exe ./MBSI-PC-Setup.exe
+# The Linux package, served at /download/mbsi.deb.
+COPY --from=linux /src/dist/ ./linux/
 # /data is the persistent disk: accounts, devices and rules live there.
 ENV CURBOX_DATA_DIR=/data \
     CURBOX_NO_WINDOW=1 \
     CURBOX_BIND_ALL=1
-CMD mkdir -p "$CURBOX_DATA_DIR" \
+CMD mkdir -p "$CURBOX_DATA_DIR/downloads" \
  && cp -f /app/mbsi.apk "$CURBOX_DATA_DIR/mbsi.apk" \
- && mkdir -p "$CURBOX_DATA_DIR/downloads" \
  && cp -f /app/MBSI-PC-Setup.exe "$CURBOX_DATA_DIR/downloads/MBSI-PC-Setup.exe" \
+ && { cp -f /app/linux/mbsi_amd64.deb "$CURBOX_DATA_DIR/downloads/mbsi_amd64.deb" 2>/dev/null || true; } \
  && CURBOX_PORT="${PORT:-8787}" exec java -Djava.awt.headless=true -Xmx256m -jar /app/mbsi-server.jar

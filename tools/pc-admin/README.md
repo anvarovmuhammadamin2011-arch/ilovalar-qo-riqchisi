@@ -47,6 +47,27 @@ The data lives on a 1 GB persistent disk at `/data`, which needs a paid plan.
 A device token the server does not know (for example after its data was lost) gets 409,
 so devices keep their rules; only a device the admin removed gets 401 and lifts its blocks.
 
+Every deploy also serves the computer apps from the server, always the current version:
+`/download/mbsi-pc.exe` (the Windows installer committed as `server/MBSI-PC-Setup.exe`,
+replace it after `build-windows.ps1`) and `/download/mbsi.deb` (built by the Dockerfile's
+`linux` stage from the same code).
+
+### Moving to another server
+
+The Dockerfile runs on any host with Docker (Railway, Fly.io, a VPS): build context
+`tools/pc-admin`, a persistent volume at `/data`, the port in `PORT`, and
+`CURBOX_ADMIN_USER` / `CURBOX_ADMIN_PASSWORD` set as secrets. Then:
+
+1. In the old admin panel, Settings → Backup: download the backup. Restore it in the new
+   panel, so users, devices, rules and codes come along.
+2. Phones and computers remember `https://mbsi-server.onrender.com` and keep syncing
+   there. Either keep that service running until every device was linked again, or,
+   better, give the new server your own domain (for example `mbsi.example.uz`) and use it
+   from then on; a domain can later move to any host without touching the devices.
+3. New installs use the address typed under "Use another server address", or a rebuild
+   with `CURBOX_DEFAULT_SERVER` (computers) and `AdminLinkClient.DEFAULT_SERVER_URL`
+   (Android) changed to the new address.
+
 ## Share with other computers
 
 `build-windows.ps1` also makes `dist\MBSI PC V3.exe`, a small installer window
