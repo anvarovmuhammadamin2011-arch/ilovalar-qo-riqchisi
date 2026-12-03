@@ -1,19 +1,30 @@
 package neth.iecal.curbox.blockers
 
 import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
 import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import neth.iecal.curbox.CrashLogger
 import neth.iecal.curbox.R
 import neth.iecal.curbox.blockers.uihider.NodeFinder
 import neth.iecal.curbox.data.models.AntiUninstallConfig
+import neth.iecal.curbox.data.models.AntiUninstallMode
 import neth.iecal.curbox.services.AppBlockerService
 import neth.iecal.curbox.services.BaseBlockingService
 import neth.iecal.curbox.utils.AntiUninstallManager
@@ -29,30 +40,43 @@ import java.util.Locale
  */
 class AntiUninstallBlocker : BaseBlocker() {
 
-    private companion object {
+    companion object {
+        const val INTENT_ACTION_REFRESH_ANTI_UNINSTALL = "neth.iecal.curbox.refresh.anti_uninstall"
+        const val EXTRA_UNLOCKED = "unlocked"
+
         // The AOSP activity that activates or deactivates a device admin.
-        const val DEVICE_ADMIN_SCREEN_CLASS = "DeviceAdminAdd"
-        const val SETTINGS_PACKAGE = "com.android.settings"
-        const val ACCESSIBILITY_SHORTCUT_TITLE = "accessibility_shortcut_title"
-        const val SCREEN_SCAN_INTERVAL_MS = 300L
-        const val CODE_SCREEN_COOLDOWN_MS = 3000L
-        // Screens where an uninstall can be confirmed: the system installers, Xiaomi's security app.
-        val UNINSTALL_PACKAGES = setOf(
+        private const val DEVICE_ADMIN_SCREEN_CLASS = "DeviceAdminAdd"
+        private const val SETTINGS_PACKAGE = "com.android.settings"
+        private const val ACCESSIBILITY_SHORTCUT_TITLE = "accessibility_shortcut_title"
+        private const val SCREEN_SCAN_INTERVAL_MS = 300L
+        private const val UNINSTALL_SCAN_INTERVAL_MS = 250L
+        private const val CODE_SCREEN_COOLDOWN_MS = 2500L
+        // Screens where an uninstall can be confirmed: system installers, Xiaomi's security app, Play Store.
+        private val UNINSTALL_PACKAGES = setOf(
             "com.android.packageinstaller", "com.google.android.packageinstaller", "com.miui.packageinstaller",
-            "com.miui.securitycenter", "com.samsung.android.packageinstaller"
+            "com.miui.securitycenter", "com.samsung.android.packageinstaller",
+            "com.oplus.packageinstaller", "com.coloros.packageinstaller",
+            "com.vivo.packageinstaller", "com.huawei.android.packageinstaller",
+            "com.android.vending"
         )
         // Words of an uninstall button or question, in English, Russian and Uzbek.
-        val UNINSTALL_WORDS = listOf("uninstall", "удал", "chirish", "chirilsin")
-        val SERVICE_LABELS = listOf("App Blocker")
+        private val UNINSTALL_WORDS = listOf(
+            "uninstall", "удал", "chirish", "chirib", "chirilsin", "chirasiz", "ochir"
+        )
+        private val SERVICE_LABELS = listOf("App Blocker")
     }
 
     @Volatile private var config: AntiUninstallConfig = AntiUninstallConfig()
     // A phone the admin manages, with a release code set: removing Curbox always needs that code.
     @Volatile private var adminCodeRequired = false
     private var lastScreenScan = 0L
+    private var lastUninstallScan = 0L
     private var lastCodeScreen = 0L
     private lateinit var service: AppBlockerService
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var settingsJob: kotlinx.coroutines.Job? = null
+    private var receiverRegistered = false
 
     // Resolving these needs binder calls, so build the label once per blocker instance.
     private val shortcutTitle by lazy { buildShortcutTitle() }
@@ -62,7 +86,7 @@ class AntiUninstallBlocker : BaseBlocker() {
         if (service !is AppBlockerService) return
         this.service = service
         settingsJob?.cancel()
-        settingsJob = CoroutineScope(Dispatchers.IO).launch {
+        settingsJob = scope.launch {
             service.dataStoreManager.settings.collectLatest {
                 config = it.antiUninstallConfig2
                 // On any admin-linked device the granted permissions (accessibility, device
@@ -74,8 +98,53 @@ class AntiUninstallBlocker : BaseBlocker() {
         }
     }
 
+    fun setupReceivers() {
+        if (receiverRegistered) return
+        ContextCompat.registerReceiver(
+            service,
+            refreshReceiver,
+            IntentFilter(INTENT_ACTION_REFRESH_ANTI_UNINSTALL),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        receiverRegistered = true
+    }
+
+    fun removeReceivers() {
+        if (!receiverRegistered) return
+        service.unregisterReceiver(refreshReceiver)
+        receiverRegistered = false
+    }
+
     fun onDestroy() {
         settingsJob?.cancel()
+        scope.cancel()
+        mainHandler.removeCallbacksAndMessages(null)
+    }
+
+    private val refreshReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.getBooleanExtra(EXTRA_UNLOCKED, false) == true) {
+                adminCodeRequired = false
+                config = config.copy(
+                    isEnabled = false,
+                    adminManaged = false,
+                    passwordHash = "",
+                    unlockRequestedAtMs = 0L
+                )
+                return
+            }
+            scope.launch {
+                try {
+                    val settings = service.dataStoreManager.settings.first()
+                    config = settings.antiUninstallConfig2
+                    adminCodeRequired = settings.adminLinkConfig.isLinked()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    CrashLogger(service).logNonFatalError(e)
+                }
+            }
+        }
     }
 
     fun doAntiUninstallCheck(event: AccessibilityEvent?) {
@@ -91,7 +160,9 @@ class AntiUninstallBlocker : BaseBlocker() {
         }
 
         val pkg = event.packageName?.toString().orEmpty()
-        if (managed && isUninstallScreen(event, pkg)) {
+        if (pkg == service.packageName) return
+        val passwordProtected = managed || (current.isEnabled && current.mode == AntiUninstallMode.PASSWORD)
+        if (passwordProtected && isUninstallScreen(event, pkg)) {
             bounce()
             return
         }
@@ -110,22 +181,6 @@ class AntiUninstallBlocker : BaseBlocker() {
             return
         }
 
-        val appNameMatch = service.rootInActiveWindow.findAccessibilityNodeInfosByText(service.getString(R.string.app_name))
-        if(appNameMatch!=null){
-            //Device admin check
-            val admMatch = service.rootInActiveWindow.findAccessibilityNodeInfosByText("device admin app")
-            if(!admMatch.isNullOrEmpty()) bounce()
-        }
-
-        //Accessibility Service Block
-        val matches = service.rootInActiveWindow.findAccessibilityNodeInfosByText(shortcutTitle)
-        if(!matches.isNullOrEmpty()){
-            bounce()
-            return
-        }
-
-
-
         // Bounce the moment the user taps Curbox's row in accessibility settings.
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && clickHitsOurService(event.source)) {
             bounce()
@@ -137,42 +192,90 @@ class AntiUninstallBlocker : BaseBlocker() {
         lastScreenScan = now
 
         val root = service.rootInActiveWindow ?: return
-        val nodes = root.findAccessibilityNodeInfosByText(
-            service.getString(R.string.accessibility_permission_app_blocker)
-        )
-        if (!nodes.isNullOrEmpty()) {
-            nodes.forEach { NodeFinder.recycle(it) }
-            bounce()
+        try {
+            val appNameMatch = root.findAccessibilityNodeInfosByText(service.getString(R.string.app_name))
+            val hasAppName = !appNameMatch.isNullOrEmpty()
+            appNameMatch?.forEach { NodeFinder.recycle(it) }
+            if (hasAppName) {
+                val admMatch = root.findAccessibilityNodeInfosByText("device admin app")
+                val hasAdm = !admMatch.isNullOrEmpty()
+                admMatch?.forEach { NodeFinder.recycle(it) }
+                if (hasAdm) {
+                    bounce()
+                    return
+                }
+            }
+
+            // Accessibility Service Block
+            val shortcutMatches = root.findAccessibilityNodeInfosByText(shortcutTitle)
+            val hasShortcut = !shortcutMatches.isNullOrEmpty()
+            shortcutMatches?.forEach { NodeFinder.recycle(it) }
+            if (hasShortcut) {
+                bounce()
+                return
+            }
+
+            val nodes = root.findAccessibilityNodeInfosByText(
+                service.getString(R.string.accessibility_permission_app_blocker)
+            )
+            if (!nodes.isNullOrEmpty()) {
+                nodes.forEach { NodeFinder.recycle(it) }
+                bounce()
+            }
+        } finally {
+            NodeFinder.recycle(root)
         }
     }
 
     private fun bounce() {
         service.pressBack()
         service.pressHome()
-        if (config.adminManaged || adminCodeRequired) askForAdminCode()
+        val needsCode = config.adminManaged || adminCodeRequired ||
+            (config.isEnabled && config.mode == AntiUninstallMode.PASSWORD)
+        if (needsCode) askForAdminCode()
     }
 
     /**
      * An uninstall question or button for Curbox: in a system installer, Settings, Xiaomi's security
-     * app or the home screen's long press menu. Checked only when a window opens, so it stays cheap.
+     * app or the home screen's long press menu. Checks window state changes and throttled content updates.
      */
     private fun isUninstallScreen(event: AccessibilityEvent, pkg: String): Boolean {
-        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return false
+        val type = event.eventType
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        ) return false
         val watched = pkg in UNINSTALL_PACKAGES || pkg == SETTINGS_PACKAGE ||
             pkg == service.getDefaultLauncherPackageNameSafe()
         if (!watched) return false
-        val root = service.rootInActiveWindow ?: return false
-        val label = root.findAccessibilityNodeInfosByText(service.getString(R.string.app_name))
-        if (label.isNullOrEmpty()) return false
-        label.forEach { NodeFinder.recycle(it) }
-        for (word in UNINSTALL_WORDS) {
-            val hits = root.findAccessibilityNodeInfosByText(word)
-            if (!hits.isNullOrEmpty()) {
-                hits.forEach { NodeFinder.recycle(it) }
-                return true
-            }
+        val now = SystemClock.uptimeMillis()
+        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            if (now - lastUninstallScan < UNINSTALL_SCAN_INTERVAL_MS) return false
         }
-        return false
+        lastUninstallScan = now
+
+        val root = service.rootInActiveWindow ?: return false
+        try {
+            val appName = service.getString(R.string.app_name)
+            var label = root.findAccessibilityNodeInfosByText(appName)
+            var hasLabel = !label.isNullOrEmpty()
+            label?.forEach { NodeFinder.recycle(it) }
+            if (!hasLabel && appName.contains("MBSI", ignoreCase = true) && !appName.equals("MBSI", ignoreCase = true)) {
+                label = root.findAccessibilityNodeInfosByText("MBSI")
+                hasLabel = !label.isNullOrEmpty()
+                label?.forEach { NodeFinder.recycle(it) }
+            }
+            if (!hasLabel) return false
+            for (word in UNINSTALL_WORDS) {
+                val hits = root.findAccessibilityNodeInfosByText(word)
+                if (!hits.isNullOrEmpty()) {
+                    hits.forEach { NodeFinder.recycle(it) }
+                    return true
+                }
+            }
+            return false
+        } finally {
+            NodeFinder.recycle(root)
+        }
     }
 
     private var launcherPackage: String? = null
@@ -193,16 +296,17 @@ class AntiUninstallBlocker : BaseBlocker() {
         val now = SystemClock.uptimeMillis()
         if (now - lastCodeScreen < CODE_SCREEN_COOLDOWN_MS) return
         lastCodeScreen = now
-        try {
-            service.startActivity(
-                android.content.Intent(service, neth.iecal.curbox.ui.activity.WarningActivity::class.java)
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                    .putExtra("mode", neth.iecal.curbox.Constants.WARNING_SCREEN_MODE_ADMIN_BLOCK)
-                    .putExtra("admin_kind", "uninstall")
-            )
-        } catch (e: Exception) {
-            CrashLogger(service).logNonFatalError(e)
-        }
+        val intent = android.content.Intent(service, neth.iecal.curbox.ui.activity.WarningActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            .putExtra("mode", neth.iecal.curbox.Constants.WARNING_SCREEN_MODE_ADMIN_BLOCK)
+            .putExtra("admin_kind", "uninstall")
+        mainHandler.postDelayed({
+            try {
+                service.startActivity(intent)
+            } catch (e: Exception) {
+                CrashLogger(service).logNonFatalError(e)
+            }
+        }, 120L)
     }
 
     /** True if the clicked node, or anything under it, is one of Curbox's accessibility services. */

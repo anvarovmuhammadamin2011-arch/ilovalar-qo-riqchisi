@@ -97,7 +97,7 @@ class ProtectionActivity : AppCompatActivity(), FixedBrandColors {
 
     /** Android's own "activate device admin" screen; Curbox cannot turn it on by itself. */
     private val deviceAdminRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        val verifier = config.releaseVerifier
+        val verifier = config.releaseVerifier.ifEmpty { LoginActivity.loginHash(this) }
         if (AntiUninstallManager.isAdminActive(this) && verifier.isNotEmpty()) {
             lifecycleScope.launch {
                 // Stricter than before, so it applies right away.
@@ -526,10 +526,20 @@ class ProtectionActivity : AppCompatActivity(), FixedBrandColors {
             when (response?.code) {
                 200 -> {
                     reachable = true
-                    val codeSet = runCatching { JSONObject(response.body).optBoolean("releaseCodeSet") }.getOrDefault(false)
+                    val json = runCatching { JSONObject(response.body) }.getOrNull()
+                    val codeSet = json?.optBoolean("releaseCodeSet") ?: false
+                    val verifier = json?.optString("releaseVerifier").orEmpty()
                     val now = System.currentTimeMillis()
                     dataStore.updateAdminLinkConfig {
-                        if (it.deviceToken == current.deviceToken) it.copy(lastSyncMs = now, releaseCodeSet = codeSet) else it
+                        if (it.deviceToken == current.deviceToken) {
+                            it.copy(
+                                lastSyncMs = now,
+                                releaseCodeSet = codeSet,
+                                releaseVerifier = verifier.ifEmpty { it.releaseVerifier }
+                            )
+                        } else {
+                            it
+                        }
                     }
                 }
                 401 -> {

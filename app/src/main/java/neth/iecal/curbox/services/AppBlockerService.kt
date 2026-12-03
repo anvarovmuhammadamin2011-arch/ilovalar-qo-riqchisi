@@ -257,6 +257,9 @@ class AppBlockerService : BaseBlockingService() {
             nodePicker.setupReceivers()
         }
         reelsCountTracker.setupReceivers()
+        if (BuildConfig.SUPPORTS_ANTI_UNINSTALL) {
+            antiUninstallBlocker.setupReceivers()
+        }
         if (BuildConfig.SUPPORTS_ADMIN_LINK) {
             adminLinkBlocker.setupReceivers()
         }
@@ -304,6 +307,7 @@ class AppBlockerService : BaseBlockingService() {
             cleanupFeature("node picker") { nodePicker.removeReceivers() }
         }
         if (BuildConfig.SUPPORTS_ANTI_UNINSTALL) {
+            cleanupFeature("anti uninstall receivers") { antiUninstallBlocker.removeReceivers() }
             cleanupFeature("anti uninstall") { antiUninstallBlocker.onDestroy() }
         }
         if (BuildConfig.SUPPORTS_ADMIN_LINK) {

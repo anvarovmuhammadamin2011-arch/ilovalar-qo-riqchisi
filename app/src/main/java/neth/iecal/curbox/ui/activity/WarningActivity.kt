@@ -1199,13 +1199,29 @@ class WarningActivity : AppCompatActivity() {
             runCatching { neth.iecal.curbox.utils.AntiUninstallManager.removeProtection(this@WarningActivity) }
         }
         sendBroadcast(Intent(neth.iecal.curbox.blockers.AdminLinkBlocker.INTENT_ACTION_REFRESH_ADMIN_LINK).setPackage(packageName))
-        Toast.makeText(this, R.string.uninstall_code_done, Toast.LENGTH_LONG).show()
-        // Android's own app page, where Uninstall now works.
-        startActivity(
-            Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val refreshIntent = Intent(neth.iecal.curbox.blockers.AntiUninstallBlocker.INTENT_ACTION_REFRESH_ANTI_UNINSTALL)
+            .setPackage(packageName)
+            .putExtra(neth.iecal.curbox.blockers.AntiUninstallBlocker.EXTRA_UNLOCKED, true)
+        sendOrderedBroadcast(
+            refreshIntent,
+            null,
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    if (isFinishing || isDestroyed) return
+                    Toast.makeText(this@WarningActivity, R.string.uninstall_code_done, Toast.LENGTH_LONG).show()
+                    // Android's own app page, where Uninstall now works.
+                    startActivity(
+                        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    finish()
+                }
+            },
+            null,
+            RESULT_OK,
+            null,
+            null
         )
-        finish()
     }
 
     private fun goHome() {
