@@ -6,6 +6,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -32,6 +34,7 @@ import neth.iecal.curbox.BuildConfig
 import neth.iecal.curbox.Constants
 import neth.iecal.curbox.CrashLogger
 import neth.iecal.curbox.R
+import neth.iecal.curbox.data.models.AdminCategoryLimit
 import neth.iecal.curbox.data.models.AdminLinkConfig
 import neth.iecal.curbox.data.models.AdminSchedule
 import neth.iecal.curbox.services.AppBlockerService
@@ -123,6 +126,8 @@ class AdminLinkBlocker : BaseBlocker() {
     @Volatile private var activeSites: List<String> = emptyList()
     @Volatile private var siteSchedules: Map<String, AdminSchedule> = emptyMap()
     @Volatile private var limitReached = false
+    // Apps whose kind (games, social...) used up its own limit today, with that kind.
+    @Volatile private var categoryReached: Map<String, String> = emptyMap()
     @Volatile private var allowSites: List<String> = emptyList()
     @Volatile private var lastAppsReportMs = 0L
     @Volatile private var lastUsageReportMs = 0L
@@ -130,6 +135,10 @@ class AdminLinkBlocker : BaseBlocker() {
     @Volatile private var ownerChecked = false
     // Sync tries that failed in a row; the admin is told when there were many.
     @Volatile private var failedSyncs = 0
+    // When syncs started failing, and whether the phone had no network at all meanwhile
+    // (WiFi and mobile data off). Sent once it is back, so the admin learns about it.
+    @Volatile private var offlineSinceMs = 0L
+    @Volatile private var sawNoNetwork = false
     // Message ids already shown (so each opens once) and ids to confirm to the server.
     private val messagePrefs by lazy { service.getSharedPreferences("admin_messages", Context.MODE_PRIVATE) }
     @Volatile private var lastPackage = ""
@@ -193,6 +202,7 @@ class AdminLinkBlocker : BaseBlocker() {
         val schedule = scheduleApps[packageName]
         when {
             limitReached && !open -> showBlock(Kind.LIMIT, packageName)
+            categoryReached.containsKey(packageName) -> showBlock(Kind.LIMIT, packageName, category = categoryReached[packageName])
             packageName in blockedApps -> showBlock(Kind.APP, packageName)
             schedule != null -> showBlock(Kind.SCHEDULE, packageName, schedule = schedule)
             allSchedule != null && !open -> showBlock(Kind.SCHEDULE, packageName, schedule = allSchedule)
@@ -200,7 +210,7 @@ class AdminLinkBlocker : BaseBlocker() {
     }
 
     /** Leaves the blocked app and opens WarningActivity in its admin mode. Call on the main thread. */
-    private fun showBlock(kind: Kind, packageName: String, site: String? = null, schedule: AdminSchedule? = null) {
+    private fun showBlock(kind: Kind, packageName: String, site: String? = null, schedule: AdminSchedule? = null, category: String? = null) {
         service.pressHome()
         val intent = Intent(service, WarningActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
@@ -213,6 +223,10 @@ class AdminLinkBlocker : BaseBlocker() {
                 putExtra("admin_schedule_end", schedule.end)
             }
             if (kind == Kind.FOCUS) putExtra("admin_focus_until", config.focusUntilMs)
+            if (kind == Kind.LIMIT) {
+                putExtra("admin_limit_ask", config.limitAsk)
+                if (category != null) putExtra("admin_limit_category", category)
+            }
         }
         mainHandler.postDelayed({
             try {
@@ -284,6 +298,8 @@ class AdminLinkBlocker : BaseBlocker() {
                 } catch (e: IOException) {
                     // The computer is off or on another network. Cached blocks keep working.
                     failedSyncs++
+                    if (offlineSinceMs == 0L) offlineSinceMs = System.currentTimeMillis()
+                    if (!hasNetwork()) sawNoNetwork = true
                     Log.w(TAG, "Admin not reachable: ${e.message}")
                 } catch (t: Throwable) {
                     Log.e(TAG, "Admin sync failed", t)
@@ -292,6 +308,14 @@ class AdminLinkBlocker : BaseBlocker() {
             }
             withTimeoutOrNull(SYNC_INTERVAL_MS) { syncNow.receive() }
         }
+    }
+
+    /** True when the phone has a network that can reach the internet (WiFi or mobile data). */
+    private fun hasNetwork(): Boolean = try {
+        val cm = service.getSystemService(ConnectivityManager::class.java)
+        cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    } catch (e: SecurityException) {
+        true
     }
 
     private suspend fun syncOnce(current: AdminLinkConfig) {
@@ -303,6 +327,9 @@ class AdminLinkBlocker : BaseBlocker() {
             .put("osVersion", AdminLinkClient.osVersion())
             .put("policyVersion", current.policyVersion)
         if (failedSyncs > 0) body.put("failedSyncs", failedSyncs)
+        if (offlineSinceMs > 0L) {
+            body.put("offlineReport", JSONObject().put("ms", now - offlineSinceMs).put("noNetwork", sawNoNetwork))
+        }
         val acks = messagePrefs.getStringSet("ack", emptySet()).orEmpty().toSet()
         if (acks.isNotEmpty()) body.put("seenMessages", JSONArray(acks.toList()))
         if (includeApps) {
@@ -316,6 +343,8 @@ class AdminLinkBlocker : BaseBlocker() {
         when (response.code) {
             200 -> {
                 failedSyncs = 0
+                offlineSinceMs = 0L
+                sawNoNetwork = false
                 if (includeApps) lastAppsReportMs = now
                 if (includeUsage) lastUsageReportMs = now
                 val json = JSONObject(response.body)
@@ -331,6 +360,9 @@ class AdminLinkBlocker : BaseBlocker() {
                 val pending = json.optBoolean("pending", false)
                 val verifier = json.optString("releaseVerifier", "")
                 val allow = json.optJSONArray("allowSites").toStringList()
+                val categories = parseCategoryLimits(json.optJSONArray("categoryLimits"))
+                val soft = json.optBoolean("limitSoft", false)
+                val ask = json.optBoolean("limitAsk", false)
                 // The server sends time left; small differences between syncs are not a change.
                 val focusLeft = json.optLong("focusLeftMs", 0L)
                 val focusUntil = if (focusLeft > 0) now + focusLeft else 0L
@@ -342,7 +374,8 @@ class AdminLinkBlocker : BaseBlocker() {
                     limit != current.dailyLimitMinutes || warnings != current.warningMinutes ||
                     schedules != current.schedules || version != current.policyVersion ||
                     pending != current.pendingApproval || allow != current.allowSites ||
-                    verifier != current.releaseVerifier || focusChanged
+                    verifier != current.releaseVerifier || focusChanged || categories != current.categoryLimits ||
+                    soft != current.limitSoft || ask != current.limitAsk
                 if (rulesChanged || codeSet != current.releaseCodeSet || saveTime) {
                     service.dataStoreManager.updateAdminLinkConfig {
                         if (it.deviceToken == current.deviceToken) {
@@ -350,7 +383,7 @@ class AdminLinkBlocker : BaseBlocker() {
                                 blockedApps = apps, blockedSites = sites, releaseCodeSet = codeSet, lastSyncMs = now,
                                 dailyLimitMinutes = limit, warningMinutes = warnings, schedules = schedules,
                                 policyVersion = version, pendingApproval = pending, allowSites = allow,
-                                releaseVerifier = verifier,
+                                releaseVerifier = verifier, categoryLimits = categories, limitSoft = soft, limitAsk = ask,
                                 focusUntilMs = if (focusChanged) focusUntil else it.focusUntilMs,
                                 lastRulesChangeMs = if (rulesChanged) now else it.lastRulesChangeMs
                             )
@@ -469,6 +502,15 @@ class AdminLinkBlocker : BaseBlocker() {
         if (wasAdmin) runCatching { AntiUninstallManager.removeProtection(service) }
     }
 
+    private fun parseCategoryLimits(array: JSONArray?): List<AdminCategoryLimit> {
+        if (array == null) return emptyList()
+        return (0 until array.length()).mapNotNull { i ->
+            val o = array.optJSONObject(i) ?: return@mapNotNull null
+            val minutes = o.optInt("m", 0)
+            if (minutes <= 0) null else AdminCategoryLimit(o.optString("c"), minutes.coerceAtMost(1440), o.optJSONArray("p").toStringList())
+        }
+    }
+
     private fun parseSchedules(array: JSONArray?): List<AdminSchedule> {
         if (array == null) return emptyList()
         return (0 until array.length()).mapNotNull { i ->
@@ -518,15 +560,28 @@ class AdminLinkBlocker : BaseBlocker() {
         val newBlockAll = active.firstOrNull { it.blockAllApps }
 
         var reached = false
-        if (current.isLinked() && current.dailyLimitMinutes > 0) {
-            val used = UsageRepository.dayReport(service, 0).first
-            val limitMs = current.dailyLimitMinutes * 60_000L
-            reached = used >= limitMs
-            warnIfNeeded(current, ((limitMs - used).coerceAtLeast(0L) / 60_000L).toInt(), reached)
+        val catReached = HashMap<String, String>()
+        if (current.isLinked() && (current.dailyLimitMinutes > 0 || current.categoryLimits.isNotEmpty())) {
+            val (used, perApp) = UsageRepository.dayReport(service, 0)
+            if (current.dailyLimitMinutes > 0) {
+                val limitMs = current.dailyLimitMinutes * 60_000L
+                reached = used >= limitMs
+                warnIfNeeded(current, ((limitMs - used).coerceAtLeast(0L) / 60_000L).toInt(), reached && !current.limitSoft, current.limitSoft)
+            }
+            current.categoryLimits.forEach { cat ->
+                val catUsed = cat.p.sumOf { perApp[it] ?: 0L }
+                if (catUsed >= cat.m * 60_000L) cat.p.forEach { if (it !in essentialPackages) catReached.putIfAbsent(it, cat.c) }
+            }
+            // "Warn only": the child is told, nothing is blocked.
+            if (current.limitSoft) {
+                reached = false
+                catReached.clear()
+            }
         }
 
         val tightened = (reached && !limitReached) || (newBlockAll != null && scheduleBlockAll == null) ||
-            !scheduleApps.keys.containsAll(apps.keys)
+            !scheduleApps.keys.containsAll(apps.keys) || !categoryReached.keys.containsAll(catReached.keys)
+        categoryReached = catReached
         scheduleApps = apps
         scheduleBlockAll = newBlockAll
         activeSites = sites.keys.toList()
@@ -552,10 +607,12 @@ class AdminLinkBlocker : BaseBlocker() {
     }
 
     /** One notification per threshold per day; only the smallest one crossed is shown. */
-    private suspend fun warnIfNeeded(current: AdminLinkConfig, minutesLeft: Int, reached: Boolean) {
+    private suspend fun warnIfNeeded(current: AdminLinkConfig, minutesLeft: Int, reached: Boolean, soft: Boolean = false) {
         val today = LocalDate.now().toString()
         val warned = if (current.warnedDate == today) current.warnedMinutes.toSet() else emptySet()
-        val crossed = current.warningMinutes.filter { minutesLeft <= it && it !in warned }
+        // With "warn only", reaching the limit is one more warning (at 0 minutes left).
+        val thresholds = if (soft) current.warningMinutes + 0 else current.warningMinutes
+        val crossed = thresholds.filter { minutesLeft <= it && it !in warned }
         if (crossed.isEmpty()) return
         if (!reached) notifyLimit(minutesLeft)
         service.dataStoreManager.updateAdminLinkConfig {
@@ -569,7 +626,7 @@ class AdminLinkBlocker : BaseBlocker() {
             NotificationChannel(LIMIT_CHANNEL, service.getString(R.string.admin_limit_channel), NotificationManager.IMPORTANCE_HIGH)
                 .apply { description = service.getString(R.string.admin_limit_channel_description) }
         )
-        val text = service.getString(
+        val text = if (minutesLeft <= 0) service.getString(R.string.admin_limit_soft_reached) else service.getString(
             if (minutesLeft <= 10) R.string.admin_limit_warning_last else R.string.admin_limit_warning,
             minutesLeft
         )

@@ -236,11 +236,11 @@
     <string name="protection_uninstall_off">Oʻchiq. MBSI faqat admin kodi bilan olib tashlanishi uchun uni yoqing.</string>
     <string name="protection_uninstall_no_code">Admin hali olti xonali kod oʻrnatmagan, shuning uchun buni yoqib boʻlmaydi.</string>
 
-    <string name="admin_block_app_title">Ilova cheklangan</string>
+    <string name="admin_block_app_title">Afsus, admin bloklagan</string>
     <string name="admin_block_site_title">Sayt cheklangan</string>
     <string name="admin_block_limit_title">Kunlik limit tugadi</string>
     <string name="admin_block_schedule_title">Hozir mavjud emas</string>
-    <string name="admin_block_app_message">Bu ilovani ochma. Admin bloklagan.</string>
+    <string name="admin_block_app_message">Bu ilovaga kira olmaysiz. Uni admin bloklagan.</string>
     <string name="admin_block_site_message">Bu saytga kirish mumkin emas — admin bloklagan.</string>
     <string name="admin_block_scold_2">Yana kirdingmi? Bu hali ham yopiq. Yop va foydali ish bilan shugʻullan.</string>
     <string name="admin_block_scold_3">Uchinchi marta! Telefonni qoʻy, kitob oʻqi.</string>
@@ -263,6 +263,17 @@
     <string name="admin_block_schedule_message">Admin bu narsa mavjud boʻlmaydigan vaqtni belgilagan.</string>
     <string name="admin_block_schedule_detail">%1$s, %2$s gacha</string>
     <string name="admin_block_limit_detail">Vaqtingiz yarim tunda, %1$s dan keyin yana boshlanadi.</string>
+    <string name="admin_block_category_message">Bugun %1$s uchun berilgan vaqt tugadi.</string>
+    <string name="admin_category_social">ijtimoiy tarmoqlar</string>
+    <string name="admin_category_games">oʻyinlar</string>
+    <string name="admin_category_video">video ilovalar</string>
+    <string name="admin_category_messaging">messenjerlar</string>
+    <string name="admin_category_browsers">brauzerlar</string>
+    <string name="admin_ask_more_time">Yana 15 daqiqa soʻrash</string>
+    <string name="admin_ask_sent">Soʻrov yuborildi. Admin javob berganda xabar keladi.</string>
+    <string name="admin_ask_too_many">Bugun 3 marta soʻradingiz. Ertaga yana urinib koʻring.</string>
+    <string name="admin_ask_failed">Yuborilmadi. Internetni tekshirib, qayta urinib koʻring.</string>
+    <string name="admin_limit_soft_reached">Kunlik limitingiz tugadi. Iltimos, telefonni qoʻying.</string>
     <string name="admin_block_home">Bosh ekranga qaytish</string>
     <string name="admin_block_details">Batafsil</string>
     <string name="admin_limit_channel">Kunlik telefon vaqti</string>

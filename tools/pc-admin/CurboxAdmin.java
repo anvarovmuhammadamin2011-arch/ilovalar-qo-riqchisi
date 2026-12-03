@@ -106,6 +106,7 @@ public class CurboxAdmin {
     // Admin session token -> last use; sessions end after this long without use.
     static final Map<String, Long> sessions = new ConcurrentHashMap<>();
     static final long SESSION_IDLE_MS = envInt("CURBOX_SESSION_TTL_SEC", 12 * 3600) * 1000L;
+    static final long STARTED_AT = System.currentTimeMillis();
     // Login key ("admin:name" or "device:name") -> {failures, locked until ms}.
     static final Map<String, long[]> loginFailures = new ConcurrentHashMap<>();
     static final int MAX_LOGIN_FAILURES = 5;
@@ -633,6 +634,12 @@ public class CurboxAdmin {
                     case "/api/admin/focus":
                         if (requireAdmin(ex)) adminFocus(ex);
                         return;
+                    case "/api/admin/bonus":
+                        if (requireAdmin(ex)) adminBonus(ex);
+                        return;
+                    case "/api/admin/time-request":
+                        if (requireAdmin(ex)) adminTimeRequest(ex);
+                        return;
                     case "/api/admin/live-view":
                         if (requireAdmin(ex)) adminLiveView(ex);
                         return;
@@ -641,6 +648,12 @@ public class CurboxAdmin {
                         return;
                     case "/api/admin/users/import":
                         if (requireAdmin(ex)) adminImportUsers(ex);
+                        return;
+                    case "/api/admin/users/bulk":
+                        if (requireAdmin(ex)) adminBulkUsers(ex);
+                        return;
+                    case "/api/admin/users/edit":
+                        if (requireAdmin(ex)) adminEditUser(ex);
                         return;
                     case "/api/admin/users/delete":
                         if (requireAdmin(ex)) adminDeleteUser(ex);
@@ -656,6 +669,9 @@ public class CurboxAdmin {
                         return;
                     case "/api/admin/device/settings":
                         if (requireAdmin(ex)) adminDeviceSettings(ex);
+                        return;
+                    case "/api/admin/free-days":
+                        if (requireAdmin(ex)) adminFreeDays(ex);
                         return;
                     case "/api/admin/release-code":
                         if (requireAdmin(ex)) adminReleaseCode(ex);
@@ -698,6 +714,9 @@ public class CurboxAdmin {
                         return;
                     case "/api/device/release":
                         deviceRelease(ex);
+                        return;
+                    case "/api/device/time-request":
+                        deviceTimeRequest(ex);
                         return;
                     default:
                         sendJson(ex, 404, error("not_found"));
@@ -787,21 +806,23 @@ public class CurboxAdmin {
         }
 
         String stored;
+        String plain;
         synchronized (LOCK) {
             Map<String, Object> user = findIn(users, "username", username);
             stored = user == null ? "" : str(user, "passwordHash");
+            plain = user == null ? "" : str(user, "password");
         }
         // Hashing is slow on purpose, so it runs outside the lock that device syncs share.
-        if (!verifyPassword(password, stored)) {
+        if (!userPasswordOk(password, stored, plain)) {
             recordFailure(lockKey);
             // The admin sees in the activity log who could not sign in, and from which device.
-            logActivity(username, "device_login", name, stored.isEmpty() ? "no_user" : "failed", null);
+            logActivity(username, "device_login", name, stored.isEmpty() && plain.isEmpty() ? "no_user" : "failed", null);
             slowDown();
             sendJson(ex, 403, error("wrong_login"));
             return;
         }
         clearFailures(lockKey);
-        String upgraded = isLegacyHash(stored) ? hashPassword(password) : null;
+        String upgraded = !stored.isEmpty() && isLegacyHash(stored) ? hashPassword(password) : null;
 
         synchronized (LOCK) {
             if (upgraded != null) {
@@ -919,6 +940,7 @@ public class CurboxAdmin {
             }
 
             if (device.remove("offlineAlerted") != null) changed = true;
+            if (device.remove("offlineDayAlerted") != null) changed = true;
             // What protects the device: a few yes or no answers it read from its own system.
             if (body.get("protection") instanceof Map) {
                 Map<String, Object> report = new LinkedHashMap<>();
@@ -930,8 +952,19 @@ public class CurboxAdmin {
                 device.put("protection", report);
                 changed = true;
             }
+            // Back after a time without connection, a phone says how long and whether it had
+            // no network at all (WiFi and mobile data off), not just no answer from the server.
+            boolean networkWasOff = false;
+            if (body.get("offlineReport") instanceof Map) {
+                Map<?, ?> report = (Map<?, ?>) body.get("offlineReport");
+                long offMs = report.get("ms") instanceof Number ? ((Number) report.get("ms")).longValue() : 0L;
+                networkWasOff = Boolean.TRUE.equals(report.get("noNetwork"));
+                if (networkWasOff && offMs >= NETWORK_OFF_ALERT_MS && offMs < 30L * 24 * 3600_000L) {
+                    notifyAdmin("network_off", personName(device) + " had no internet for " + durationText(offMs) + ".", device);
+                }
+            }
             // Devices count sync tries that failed in a row; many means a real problem.
-            if (body.get("failedSyncs") instanceof Number && ((Number) body.get("failedSyncs")).longValue() >= 3) {
+            if (!networkWasOff && body.get("failedSyncs") instanceof Number && ((Number) body.get("failedSyncs")).longValue() >= 3) {
                 notifyAdmin("sync_failed", str(device, "name") + " could not reach this computer "
                     + ((Number) body.get("failedSyncs")).longValue() + " times in a row before it got through.", device);
             }
@@ -962,7 +995,7 @@ public class CurboxAdmin {
                 sendJson(ex, 200, out);
                 return;
             }
-            Map<String, Object> rules = effective(device);
+            Map<String, Object> rules = sentRules(device);
             String hash = policyHash(rules);
             if (!hash.equals(device.get("policyHash"))) {
                 // Profiles and groups change many devices at once; this catches every one.
@@ -973,10 +1006,11 @@ public class CurboxAdmin {
             rules.remove("explain");
             out.putAll(rules);
             out.put("policyVersion", rulesVersion(device));
-            out.put("releaseCodeSet", !releaseCodeHash.isEmpty());
+            String verifier = releaseVerifierFor(device);
+            out.put("releaseCodeSet", !verifier.isEmpty());
             // A slow PBKDF2 hash of the code, never the code: lets a phone check it for
-            // uninstall protection while offline.
-            out.put("releaseVerifier", releaseCodeHash);
+            // uninstall protection while offline. A student's own code wins over the admin's.
+            out.put("releaseVerifier", verifier);
             out.put("messages", pendingMessages(device));
             // Time left, not a clock time, so a phone with a wrong clock still ends on time.
             long focusLeft = num(device, "focusUntil") - System.currentTimeMillis();
@@ -1369,24 +1403,38 @@ public class CurboxAdmin {
         Map<String, Object> body = readJsonObject(ex);
         String username = normalizeUsername(str(body, "username"));
         String password = str(body, "password");
-        if (!isValidUsername(username)) {
+        String fullName = cleanText(str(body, "fullName"), 80);
+        String group = cleanText(str(body, "group"), 40);
+        if (username.isEmpty() && fullName.isEmpty()) {
             sendJson(ex, 400, error("bad_username"));
             return;
         }
-        if (password.length() < 4) {
+        if (!username.isEmpty() && !isValidUsername(username)) {
+            sendJson(ex, 400, error("bad_username"));
+            return;
+        }
+        if (!password.isEmpty() && password.length() < 4) {
             sendJson(ex, 400, error("too_short"));
             return;
         }
+        Map<String, Object> view;
         synchronized (LOCK) {
-            if (findIn(users, "username", username) != null || username.equals(adminUser)) {
+            if (!username.isEmpty() && (findIn(users, "username", username) != null || username.equals(adminUser))) {
                 sendJson(ex, 409, error("exists"));
                 return;
             }
-            users.add(newUser(username, password));
+            if (username.isEmpty()) username = uniqueLogin(fullName);
+            Map<String, Object> user = newStudent(username, password.isEmpty() ? randomPassword() : password, fullName, group);
+            users.add(user);
+            ensureStudentGroups();
             save();
+            view = userView(user);
         }
+        hashPendingSoon();
         logActivity(actor(), "user_add", username, "ok", null);
-        sendJson(ex, 200, ok());
+        Map<String, Object> out = ok();
+        out.put("user", view);
+        sendJson(ex, 200, out);
     }
 
     /**
@@ -1412,6 +1460,10 @@ public class CurboxAdmin {
                 user.put("username", username);
                 user.put("passwordHash", hash);
                 user.put("createdAt", System.currentTimeMillis());
+                for (String key : new String[] {"fullName", "group", "password", "releaseCode", "releaseCodeHash"}) {
+                    String v = limit(str(u, key), 300);
+                    if (!v.isEmpty()) user.put(key, v);
+                }
                 users.add(user);
                 added.add(username);
             }
@@ -1456,6 +1508,7 @@ public class CurboxAdmin {
                 return;
             }
             user.put("passwordHash", hashPassword(password));
+            user.put("password", password);
             save();
         }
         logActivity(actor(), "user_password", username, "ok", null);
@@ -1496,13 +1549,16 @@ public class CurboxAdmin {
             out.put("installed", PACKAGED);
             out.put("autostart", PACKAGED && isAutostartOn());
             out.put("dataFile", DATA.toString());
-            List<Object> userList = new ArrayList<>();
-            for (Map<String, Object> user : users) {
-                Map<String, Object> u = new LinkedHashMap<>();
-                u.put("username", user.get("username"));
-                u.put("createdAt", user.get("createdAt"));
-                userList.add(u);
+            long dataBytes = 0;
+            try {
+                dataBytes = Files.size(DATA);
+            } catch (IOException ignored) {
+                // not saved yet
             }
+            out.put("dataBytes", dataBytes);
+            out.put("startedAt", STARTED_AT);
+            List<Object> userList = new ArrayList<>();
+            for (Map<String, Object> user : users) userList.add(userView(user));
             out.put("users", userList);
             List<Object> list = new ArrayList<>();
             for (Map<String, Object> device : devices) {
@@ -1519,10 +1575,16 @@ public class CurboxAdmin {
                 d.put("effective", rules);
                 d.put("pending", Boolean.TRUE.equals(device.get("pending")));
                 d.remove("offlineAlerted");
+                d.remove("offlineDayAlerted");
+                d.put("freeNow", isFreeNow(device, now));
+                Map<String, Object> sent = sentRules(device);
+                d.put("limitToday", num(sent, "dailyLimitMinutes"));
+                d.put("bonusToday", num(sent, "bonusMinutes"));
+                d.put("limitAction", limitAction(device));
                 d.remove("limitAlertedOn");
                 d.remove("policyHash");
                 d.put("received", num(device, "ackVersion") >= rulesVersion(device)
-                    && policyHash(rules).equals(device.get("policyHash")));
+                    && policyHash(sentRules(device)).equals(device.get("policyHash")));
                 String platform = str(device, "platform");
                 Map<String, Object> fresh = freshNewApps(device, now);
                 List<Object> apps = new ArrayList<>();
@@ -1649,6 +1711,334 @@ public class CurboxAdmin {
         sendJson(ex, 200, ok());
     }
 
+    // ------------------------------------------------------ free days
+
+    /**
+     * Free days, like "Free Sunday": on those days the device gets no app or website blocks,
+     * no daily limit and no schedules. It can start the evening before, and with "reward"
+     * it only comes when every other day of the week before stayed within the daily limit.
+     * Days are counted in the admin's time zone, sent by the panel.
+     */
+    static boolean isFreeNow(Map<String, Object> device, long nowMs) {
+        Object raw = device.get("freeDays");
+        if (!(raw instanceof List) || ((List<?>) raw).isEmpty()) return false;
+        Set<Integer> days = new java.util.HashSet<>();
+        for (Object o : (List<?>) raw) if (o instanceof Number) days.add(((Number) o).intValue());
+        ZoneId zone;
+        try {
+            zone = ZoneId.of(str(device, "freeZone"));
+        } catch (RuntimeException e) {
+            zone = ZoneId.systemDefault();
+        }
+        java.time.ZonedDateTime t = java.time.Instant.ofEpochMilli(nowMs).atZone(zone);
+        int today = t.getDayOfWeek().getValue();
+        LocalDate freeDate = null;
+        if (days.contains(today)) {
+            freeDate = t.toLocalDate();
+        } else {
+            String from = str(device, "freeFrom");
+            if (from.matches("\\d{2}:\\d{2}") && days.contains(today % 7 + 1)) {
+                int start = Integer.parseInt(from.substring(0, 2)) * 60 + Integer.parseInt(from.substring(3));
+                if (t.getHour() * 60 + t.getMinute() >= start) freeDate = t.toLocalDate().plusDays(1);
+            }
+        }
+        if (freeDate == null) return false;
+        return !Boolean.TRUE.equals(device.get("freeReward")) || earnedFreeDay(device, freeDate, days);
+    }
+
+    /** Every day of the week before the free day (other free days aside) stayed within the limit. */
+    static boolean earnedFreeDay(Map<String, Object> device, LocalDate freeDate, Set<Integer> days) {
+        long limit = num(effective(device), "dailyLimitMinutes");
+        if (limit <= 0) return true;
+        for (int i = 1; i <= 7; i++) {
+            LocalDate d = freeDate.minusDays(i);
+            if (days.contains(d.getDayOfWeek().getValue())) continue;
+            Map<String, Object> day = usageDay(str(device, "id"), d.toString());
+            if (day != null && num(day, "totalMs") > limit * 60_000L) return false;
+        }
+        return true;
+    }
+
+    /** The rules a device is sent now: its rules, or none at all on a free day. */
+    static Map<String, Object> sentRules(Map<String, Object> device) {
+        Map<String, Object> rules = effective(device);
+        long now = System.currentTimeMillis();
+        if (isFreeNow(device, now)) {
+            rules.put("blockedApps", new ArrayList<>());
+            rules.put("blockedSites", new ArrayList<>());
+            rules.put("allowSites", new ArrayList<>());
+            rules.put("dailyLimitMinutes", 0L);
+            rules.put("schedules", new ArrayList<>());
+            rules.put("freeDay", true);
+            rules.put("categoryLimits", new ArrayList<>());
+            return rules;
+        }
+        java.time.ZonedDateTime t = java.time.Instant.ofEpochMilli(now).atZone(deviceZone(device));
+        boolean weekend = t.getDayOfWeek().getValue() >= 6;
+        long limit = num(rules, "dailyLimitMinutes");
+        // A weekend limit of its own, when the admin set one (0 is "no limit at weekends").
+        if (weekend && device.get("weekendLimitMinutes") instanceof Number) limit = num(device, "weekendLimitMinutes");
+        long bonus = bonusToday(device, t.toLocalDate().toString());
+        String action = limitAction(device);
+        long extra = bonus + ("grace".equals(action) ? GRACE_MINUTES : 0);
+        if (limit > 0) limit += extra;
+        rules.put("dailyLimitMinutes", limit);
+        rules.put("bonusMinutes", bonus);
+        rules.put("limitSoft", "warn".equals(action));
+        rules.put("limitAsk", "ask".equals(action));
+        // Category limits go out with the packages of each category this phone has.
+        List<Object> cats = new ArrayList<>();
+        Map<String, Object> own = categoryLimitsOf(device, weekend);
+        for (Map.Entry<String, Object> e : own.entrySet()) {
+            long minutes = ((Number) e.getValue()).longValue();
+            if (minutes <= 0) continue;
+            java.util.regex.Pattern re = CATEGORY_PATTERNS.get(e.getKey());
+            List<Object> pkgs = new ArrayList<>();
+            for (Map<String, Object> app : mapsOf(device.get("apps"))) {
+                String pkg = str(app, "p");
+                if (re.matcher(pkg + " " + str(app, "l")).find() && !isEssentialApp(str(device, "platform"), pkg)) pkgs.add(pkg);
+            }
+            if (pkgs.isEmpty()) continue;
+            Map<String, Object> c = new LinkedHashMap<>();
+            c.put("c", e.getKey());
+            c.put("m", minutes + extra);
+            c.put("p", pkgs);
+            cats.add(c);
+        }
+        rules.put("categoryLimits", cats);
+        return rules;
+    }
+
+    static final long GRACE_MINUTES = 15;
+    static final List<String> LIMIT_ACTIONS = List.of("ask", "strict", "warn", "grace");
+    /** The same kinds of apps as the panel's categories, matched on package and name. */
+    static final Map<String, java.util.regex.Pattern> CATEGORY_PATTERNS = new LinkedHashMap<>();
+    static {
+        int ci = java.util.regex.Pattern.CASE_INSENSITIVE;
+        CATEGORY_PATTERNS.put("social", java.util.regex.Pattern.compile("tiktok|musically|ugc\\.trill|instagram|facebook\\.katana|facebook\\.lite|snapchat|twitter|threads|pinterest|reddit|likee|vkontakte|com\\.vk\\.", ci));
+        CATEGORY_PATTERNS.put("messaging", java.util.regex.Pattern.compile("telegram|challegram|whatsapp|discord|messenger|viber|imo\\.android|signal|skype", ci));
+        CATEGORY_PATTERNS.put("games", java.util.regex.Pattern.compile("roblox|mojang|minecraft|tencent\\.ig|pubg|freefire|dts\\.free|supercell|game|epicgames|king\\.|miniclip|tslgame", ci));
+        CATEGORY_PATTERNS.put("video", java.util.regex.Pattern.compile("youtube|netflix|twitch|kinopoisk|ivi\\.|vlc|mxtech|videoplayer|primevideo|hotstar|okko", ci));
+        CATEGORY_PATTERNS.put("browsers", java.util.regex.Pattern.compile("chrome|firefox|opera|browser|yandex|brave", ci));
+    }
+
+    /** Call with LOCK held. The admin's time zone for this device, for days and weekends. */
+    static ZoneId deviceZone(Map<String, Object> device) {
+        for (String key : List.of("freeZone", "limitZone")) {
+            try {
+                if (!str(device, key).isEmpty()) return ZoneId.of(str(device, key));
+            } catch (RuntimeException ignored) {
+                // try the next
+            }
+        }
+        return ZoneId.systemDefault();
+    }
+
+    static String limitAction(Map<String, Object> device) {
+        String a = str(device, "limitAction");
+        return LIMIT_ACTIONS.contains(a) ? a : "ask";
+    }
+
+    static long bonusToday(Map<String, Object> device, String today) {
+        return today.equals(str(device, "bonusDate")) ? num(device, "bonusMinutes") : 0;
+    }
+
+    /** {social: 60, games: 30, ...}: the weekend's own values at weekends when set. */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> categoryLimitsOf(Map<String, Object> device, boolean weekend) {
+        Object raw = weekend && device.get("weekendCategoryLimits") instanceof Map ? device.get("weekendCategoryLimits") : device.get("categoryLimits");
+        return raw instanceof Map ? new LinkedHashMap<>((Map<String, Object>) raw) : new LinkedHashMap<>();
+    }
+
+    /** A checked {category: minutes} map, or null when the body did not send one. */
+    static Map<String, Object> cleanCategoryLimits(Object raw) {
+        if (!(raw instanceof Map)) return null;
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (Map.Entry<?, ?> e : ((Map<?, ?>) raw).entrySet()) {
+            String key = String.valueOf(e.getKey());
+            if (!CATEGORY_PATTERNS.containsKey(key) || !(e.getValue() instanceof Number)) throw new IllegalArgumentException();
+            long m = ((Number) e.getValue()).longValue();
+            if (m < 0 || m > 1440) throw new IllegalArgumentException();
+            if (m > 0) out.put(key, m);
+        }
+        return out;
+    }
+
+    /** Call with LOCK held. Adds minutes to today's limit of one device and tells the phone. */
+    static void addBonus(Map<String, Object> device, long minutes, String message) {
+        String today = java.time.LocalDate.now(deviceZone(device)).toString();
+        long current = bonusToday(device, today);
+        device.put("bonusDate", today);
+        device.put("bonusMinutes", Math.min(600, current + minutes));
+        markChanged(device);
+        if (!message.isEmpty() && !"windows".equals(str(device, "platform"))) queueMessage(device, message);
+    }
+
+    /** Call with LOCK held. Puts a text message in a phone's queue, like the panel's messages. */
+    static void queueMessage(Map<String, Object> device, String text) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", randomHex(8));
+        m.put("text", limit(text, MAX_MESSAGE_CHARS));
+        m.put("image", "");
+        m.put("sentAt", System.currentTimeMillis());
+        List<Object> queue = new ArrayList<>(mapsOf(device.get("messages")));
+        queue.add(m);
+        while (queue.size() > MAX_QUEUED_MESSAGES) queue.remove(0);
+        device.put("messages", queue);
+        List<Object> log = new ArrayList<>(mapsOf(device.get("messageLog")));
+        log.add(new LinkedHashMap<>(m));
+        while (log.size() > MESSAGE_LOG_SIZE) log.remove(0);
+        device.put("messageLog", log);
+    }
+
+    /** POST {deviceIds | all, minutes, message}: extra time for today only. */
+    static void adminBonus(HttpExchange ex) throws IOException {
+        Map<String, Object> body = readJsonObject(ex);
+        boolean all = Boolean.TRUE.equals(body.get("all"));
+        List<String> ids = cleanList(body.get("deviceIds"), false);
+        if (!(body.get("minutes") instanceof Number)) throw new IllegalArgumentException();
+        long minutes = ((Number) body.get("minutes")).longValue();
+        if (minutes < 1 || minutes > 240) throw new IllegalArgumentException();
+        String message = limit(str(body, "message").trim(), MAX_MESSAGE_CHARS);
+        int updated = 0;
+        synchronized (LOCK) {
+            for (Map<String, Object> device : devices) {
+                if (!all && !ids.contains(str(device, "id"))) continue;
+                addBonus(device, minutes, message);
+                logActivity(actor(), "bonus_time", "+" + minutes + " min", "ok", device);
+                updated++;
+            }
+            if (updated > 0) save();
+        }
+        Map<String, Object> out = ok();
+        out.put("updated", updated);
+        sendJson(ex, 200, out);
+    }
+
+    static final int MAX_TIME_REQUESTS_A_DAY = 3;
+
+    /** POST {minutes}: the child asks for more time from the limit screen. */
+    static void deviceTimeRequest(HttpExchange ex) throws IOException {
+        String token = header(ex, "X-Device-Token");
+        Map<String, Object> body = readJsonObject(ex);
+        long minutes = body.get("minutes") instanceof Number ? ((Number) body.get("minutes")).longValue() : 15;
+        if (minutes < 5 || minutes > 60) minutes = 15;
+        synchronized (LOCK) {
+            Map<String, Object> device = token.isEmpty() ? null : findIn(devices, "token", token);
+            if (device == null) {
+                sendJson(ex, 403, error("unknown_device"));
+                return;
+            }
+            long now = System.currentTimeMillis();
+            String today = java.time.LocalDate.now(deviceZone(device)).toString();
+            Map<String, Object> last = device.get("timeRequest") instanceof Map ? mapsOf(List.of(device.get("timeRequest"))).get(0) : null;
+            if (last != null && "pending".equals(str(last, "status")) && now - num(last, "at") < 30 * 60_000L) {
+                sendJson(ex, 200, Map.of("ok", true, "status", "pending"));
+                return;
+            }
+            long count = today.equals(str(device, "timeRequestsDate")) ? num(device, "timeRequestsCount") : 0;
+            if (count >= MAX_TIME_REQUESTS_A_DAY) {
+                sendJson(ex, 429, error("too_many"));
+                return;
+            }
+            Map<String, Object> req = new LinkedHashMap<>();
+            req.put("id", randomHex(6));
+            req.put("minutes", minutes);
+            req.put("at", now);
+            req.put("status", "pending");
+            device.put("timeRequest", req);
+            device.put("timeRequestsDate", today);
+            device.put("timeRequestsCount", count + 1);
+            logActivity(personName(device), "time_request", "+" + minutes + " min", "ok", device);
+            notifyAdmin("time_request", personName(device) + " asks for " + minutes + " more minutes.", device);
+            save();
+        }
+        sendJson(ex, 200, Map.of("ok", true, "status", "pending"));
+    }
+
+    /** POST {deviceId, approve, message}: yes adds the asked minutes to today; either way the phone is told. */
+    static void adminTimeRequest(HttpExchange ex) throws IOException {
+        Map<String, Object> body = readJsonObject(ex);
+        boolean approve = Boolean.TRUE.equals(body.get("approve"));
+        String message = limit(str(body, "message").trim(), MAX_MESSAGE_CHARS);
+        synchronized (LOCK) {
+            Map<String, Object> device = findIn(devices, "id", str(body, "deviceId"));
+            Map<String, Object> req = device != null && device.get("timeRequest") instanceof Map ? mapsOf(List.of(device.get("timeRequest"))).get(0) : null;
+            if (req == null || !"pending".equals(str(req, "status"))) {
+                sendJson(ex, 404, error("no_request"));
+                return;
+            }
+            req.put("status", approve ? "approved" : "denied");
+            req.put("answeredAt", System.currentTimeMillis());
+            device.put("timeRequest", req);
+            if (approve) addBonus(device, num(req, "minutes"), message);
+            else if (!message.isEmpty()) queueMessage(device, message);
+            markChanged(device);
+            logActivity(actor(), approve ? "time_approved" : "time_denied", "+" + num(req, "minutes") + " min", "ok", device);
+            save();
+        }
+        sendJson(ex, 200, ok());
+    }
+
+    /** "2h 15m", "45m" or "3d 4h": how long something lasted. */
+    static String durationText(long ms) {
+        long m = Math.max(1, Math.round(ms / 60_000.0));
+        if (m < 60) return m + "m";
+        long h = m / 60;
+        if (h < 24) return h + "h " + (m % 60) + "m";
+        return (h / 24) + "d " + (h % 24) + "h";
+    }
+
+    /** Sets or clears free days on the chosen devices, or on all of them. No days clears them. */
+    static void adminFreeDays(HttpExchange ex) throws IOException {
+        Map<String, Object> body = readJsonObject(ex);
+        boolean all = Boolean.TRUE.equals(body.get("all"));
+        List<String> ids = cleanList(body.get("deviceIds"), false);
+        List<Object> days = new ArrayList<>();
+        if (body.get("days") instanceof List) {
+            for (Object o : (List<?>) body.get("days")) {
+                if (!(o instanceof Number)) throw new IllegalArgumentException();
+                long d = ((Number) o).longValue();
+                if (d < 1 || d > 7) throw new IllegalArgumentException();
+                if (!days.contains(d)) days.add(d);
+            }
+        }
+        if (days.size() == 7) throw new IllegalArgumentException();
+        String from = str(body, "eveningFrom").trim();
+        if (!from.isEmpty() && !from.matches("([01]\\d|2[0-3]):[0-5]\\d")) throw new IllegalArgumentException();
+        String zone = str(body, "zone").trim();
+        try {
+            if (!zone.isEmpty()) ZoneId.of(zone);
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException();
+        }
+        boolean reward = Boolean.TRUE.equals(body.get("reward"));
+        int updated = 0;
+        synchronized (LOCK) {
+            for (Map<String, Object> device : devices) {
+                if (!all && !ids.contains(str(device, "id"))) continue;
+                if (days.isEmpty()) {
+                    device.remove("freeDays");
+                    device.remove("freeFrom");
+                    device.remove("freeReward");
+                    device.remove("freeZone");
+                } else {
+                    device.put("freeDays", new ArrayList<>(days));
+                    device.put("freeFrom", from);
+                    device.put("freeReward", reward);
+                    device.put("freeZone", zone);
+                }
+                markChanged(device);
+                logActivity(actor(), "free_days", days.isEmpty() ? "off" : days.toString() + (reward ? " reward" : ""), "ok", device);
+                updated++;
+            }
+            if (updated > 0) save();
+        }
+        Map<String, Object> out = ok();
+        out.put("updated", updated);
+        sendJson(ex, 200, out);
+    }
+
     /** Removes one device ("deviceId") or several ("deviceIds"). Each is released on its next sync. */
     static void adminRemove(HttpExchange ex) throws IOException {
         Map<String, Object> body = readJsonObject(ex);
@@ -1669,6 +2059,209 @@ public class CurboxAdmin {
         Map<String, Object> out = ok();
         out.put("removed", removed);
         sendJson(ex, 200, out);
+    }
+
+    // ------------------------------------------------------- students (bulk users)
+
+    /**
+     * Adds many students at once, for example every row of a class list. Each gets a login
+     * made from the surname, a random password and a random six digit release code, all of
+     * which the admin can read back in the panel to hand out. A student already there with
+     * the same name in the same group is skipped, so importing the same list twice is safe.
+     */
+    static void adminBulkUsers(HttpExchange ex) throws IOException {
+        Map<String, Object> body = readJsonObject(ex);
+        if (!(body.get("students") instanceof List)) throw new IllegalArgumentException();
+        List<Map<String, Object>> rows = mapsOf(body.get("students"));
+        if (rows.size() > 2000) throw new IllegalArgumentException();
+        List<Object> added = new ArrayList<>();
+        int skipped = 0;
+        synchronized (LOCK) {
+            Set<String> seen = new LinkedHashSet<>();
+            for (Map<String, Object> u : users) seen.add(studentKey(str(u, "fullName"), str(u, "group")));
+            for (Map<String, Object> row : rows) {
+                String fullName = cleanText(str(row, "fullName"), 80);
+                String group = cleanText(str(row, "group"), 40);
+                if (fullName.isEmpty() || !seen.add(studentKey(fullName, group))) {
+                    skipped++;
+                    continue;
+                }
+                Map<String, Object> user = newStudent(uniqueLogin(fullName), randomPassword(), fullName, group);
+                users.add(user);
+                added.add(userView(user));
+            }
+            if (!added.isEmpty()) {
+                ensureStudentGroups();
+                save();
+            }
+        }
+        if (!added.isEmpty()) {
+            logActivity(actor(), "users_bulk", added.size() + "", "ok", null);
+            hashPendingSoon();
+        }
+        Map<String, Object> out = ok();
+        out.put("added", added);
+        out.put("skipped", skipped);
+        sendJson(ex, 200, out);
+    }
+
+    /** Changes a user's name or group, or gives them a new random password or code. */
+    static void adminEditUser(HttpExchange ex) throws IOException {
+        Map<String, Object> body = readJsonObject(ex);
+        String username = normalizeUsername(str(body, "username"));
+        String typed = str(body, "password");
+        if (body.containsKey("password") && typed.length() < 4) {
+            sendJson(ex, 400, error("too_short"));
+            return;
+        }
+        Map<String, Object> view;
+        List<String> what = new ArrayList<>();
+        synchronized (LOCK) {
+            Map<String, Object> user = findIn(users, "username", username);
+            if (user == null) {
+                sendJson(ex, 404, error("no_user"));
+                return;
+            }
+            if (body.containsKey("fullName")) {
+                String v = cleanText(str(body, "fullName"), 80);
+                if (v.isEmpty()) user.remove("fullName"); else user.put("fullName", v);
+                what.add("name");
+            }
+            if (body.containsKey("group")) {
+                String v = cleanText(str(body, "group"), 40);
+                if (v.isEmpty()) user.remove("group"); else user.put("group", v);
+                what.add("group");
+            }
+            if (body.containsKey("password")) {
+                user.put("password", typed);
+                user.remove("passwordHash");
+                what.add("password");
+            } else if (Boolean.TRUE.equals(body.get("newPassword"))) {
+                user.put("password", randomPassword());
+                user.remove("passwordHash");
+                what.add("password");
+            }
+            if (Boolean.TRUE.equals(body.get("newCode"))) {
+                user.put("releaseCode", randomCode());
+                user.remove("releaseCodeHash");
+                what.add("code");
+            }
+            ensureStudentGroups();
+            save();
+            view = userView(user);
+        }
+        if (what.contains("password") || what.contains("code")) hashPendingSoon();
+        logActivity(actor(), "user_edit", username + " (" + String.join(", ", what) + ")", "ok", null);
+        Map<String, Object> out = ok();
+        out.put("user", view);
+        sendJson(ex, 200, out);
+    }
+
+    static Map<String, Object> newStudent(String username, String password, String fullName, String group) {
+        Map<String, Object> user = new LinkedHashMap<>();
+        user.put("username", username);
+        user.put("password", password);
+        user.put("releaseCode", randomCode());
+        if (!fullName.isEmpty()) user.put("fullName", fullName);
+        if (!group.isEmpty()) user.put("group", group);
+        user.put("createdAt", System.currentTimeMillis());
+        return user;
+    }
+
+    /** What the panel shows about a user: never the hashes. */
+    static Map<String, Object> userView(Map<String, Object> user) {
+        Map<String, Object> u = new LinkedHashMap<>();
+        u.put("username", user.get("username"));
+        u.put("createdAt", user.get("createdAt"));
+        for (String key : new String[] {"fullName", "group", "password", "releaseCode"}) {
+            if (!str(user, key).isEmpty()) u.put(key, user.get(key));
+        }
+        return u;
+    }
+
+    static String studentKey(String fullName, String group) {
+        return fullName.toLowerCase(Locale.ROOT) + "|" + group.toLowerCase(Locale.ROOT);
+    }
+
+    static String cleanText(String raw, int max) {
+        return limit(raw.replaceAll("[\\p{Cntrl}]", " ").trim().replaceAll("\\s+", " "), max);
+    }
+
+    /** "Ali Valiyev" becomes valiyev472: the surname, then three random digits. */
+    static String uniqueLogin(String fullName) {
+        String[] parts = fullName.split(" ");
+        String base = java.text.Normalizer.normalize(parts[parts.length > 1 ? 1 : 0], java.text.Normalizer.Form.NFD)
+            .toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
+        if (base.length() < 2) base = "student";
+        if (base.length() > 20) base = base.substring(0, 20);
+        for (int i = 0; ; i++) {
+            String login = base + (i < 50 ? String.format("%03d", RNG.nextInt(1000)) : String.valueOf(1000 + RNG.nextInt(9000)));
+            if (findIn(users, "username", login) == null && !login.equals(adminUser)) return login;
+        }
+    }
+
+    /** Eight letters and digits, without the ones that are easy to misread (0 O 1 l I). */
+    static String randomPassword() {
+        String chars = "abcdefghjkmnpqrstuvwxyz23456789";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 8; i++) sb.append(chars.charAt(RNG.nextInt(chars.length())));
+        return sb.toString();
+    }
+
+    static String randomCode() {
+        while (true) {
+            String code = String.format("%06d", RNG.nextInt(1_000_000));
+            if (!isWeakCode(code)) return code;
+        }
+    }
+
+    /** Right password for this user: the hash, or the plain one while its hash is still being made. */
+    static boolean userPasswordOk(String password, String hash, String plain) {
+        if (!hash.isEmpty()) return verifyPassword(password, hash);
+        return !plain.isEmpty() && MessageDigest.isEqual(password.getBytes(StandardCharsets.UTF_8), plain.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** The release code check a phone gets: its user's own code when there is one, else the admin's. */
+    static String releaseVerifierFor(Map<String, Object> device) {
+        Map<String, Object> user = findIn(users, "username", str(device, "user"));
+        if (user != null && !str(user, "releaseCode").isEmpty() && !str(user, "releaseCodeHash").isEmpty()) return str(user, "releaseCodeHash");
+        return releaseCodeHash;
+    }
+
+    static final Object HASH_LOCK = new Object();
+
+    /**
+     * Hashing is slow on purpose (PBKDF2), so a class of 100 students would take a minute.
+     * It runs here in the background; until a hash is ready the plain value is checked.
+     */
+    static void hashPendingSoon() {
+        Thread t = new Thread(() -> {
+            synchronized (HASH_LOCK) {
+                int done = 0;
+                while (true) {
+                    String username = null, field = null, plain = null;
+                    synchronized (LOCK) {
+                        for (Map<String, Object> u : users) {
+                            if (!str(u, "password").isEmpty() && str(u, "passwordHash").isEmpty()) { field = "passwordHash"; plain = str(u, "password"); }
+                            else if (!str(u, "releaseCode").isEmpty() && str(u, "releaseCodeHash").isEmpty()) { field = "releaseCodeHash"; plain = str(u, "releaseCode"); }
+                            if (field != null) { username = str(u, "username"); break; }
+                        }
+                        if (username == null) {
+                            if (done > 0) save();
+                            return;
+                        }
+                    }
+                    String hash = hashPassword(plain);
+                    synchronized (LOCK) {
+                        Map<String, Object> u = findIn(users, "username", username);
+                        if (u != null && plain.equals(str(u, field.equals("passwordHash") ? "password" : "releaseCode"))) u.put(field, hash);
+                        if (++done % 20 == 0) save();
+                    }
+                }
+            }
+        }, "hash-pending");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** Sets or clears the six digit code a device needs to leave management. */
@@ -1714,6 +2307,8 @@ public class CurboxAdmin {
         String code = str(readJsonObject(ex), "code").trim();
         String deviceId;
         String stored;
+        String ownHash = "";
+        String ownPlain = "";
         synchronized (LOCK) {
             Map<String, Object> device = token.isEmpty() ? null : findIn(devices, "token", token);
             if (device == null) {
@@ -1722,8 +2317,13 @@ public class CurboxAdmin {
             }
             deviceId = str(device, "id");
             stored = releaseCodeHash;
+            Map<String, Object> user = findIn(users, "username", str(device, "user"));
+            if (user != null) {
+                ownHash = str(user, "releaseCodeHash");
+                ownPlain = str(user, "releaseCode");
+            }
         }
-        if (stored.isEmpty()) {
+        if (stored.isEmpty() && ownPlain.isEmpty()) {
             sendJson(ex, 409, error("no_code"));
             return;
         }
@@ -1734,7 +2334,8 @@ public class CurboxAdmin {
             return;
         }
 
-        if (!code.matches("[0-9]{6}") || !verifyPassword(code, stored)) {
+        if (!code.matches("[0-9]{6}")
+            || !((!ownPlain.isEmpty() && userPasswordOk(code, ownHash, ownPlain)) || (!stored.isEmpty() && verifyPassword(code, stored)))) {
             recordFailure(lockKey, RELEASE_LOCKOUT_MS);
             synchronized (LOCK) {
                 Map<String, Object> device = findIn(devices, "id", deviceId);
@@ -2035,14 +2636,19 @@ public class CurboxAdmin {
     static final Map<String, Object> notifyPrefs = new LinkedHashMap<>();
     static volatile TrayIcon trayIcon;
     static final long OFFLINE_ALERT_MS = envInt("CURBOX_OFFLINE_ALERT_SEC", 600) * 1000L;
+    static final long OFFLINE_DAY_ALERT_MS = 24L * 3600_000L;
+    static final long NETWORK_OFF_ALERT_MS = 5L * 60_000L;
     /** Event types, and whether each one also shows a Windows message by default. */
     static final Map<String, Boolean> NOTIFY_TYPES = new LinkedHashMap<>();
     static {
         NOTIFY_TYPES.put("new_device", true);
         NOTIFY_TYPES.put("offline", false);
+        NOTIFY_TYPES.put("offline_day", true);
+        NOTIFY_TYPES.put("network_off", true);
         NOTIFY_TYPES.put("new_app", false);
         NOTIFY_TYPES.put("limit_reached", true);
         NOTIFY_TYPES.put("sync_failed", false);
+        NOTIFY_TYPES.put("time_request", true);
     }
 
     /** {"new_device": {"panel": true, "toast": true}, ...}, with defaults for anything unset. */
@@ -2087,12 +2693,41 @@ public class CurboxAdmin {
         return full.isEmpty() ? str(device, "name") : full;
     }
 
+    /**
+     * Call with LOCK held. A device is in a group when the admin put it there, or when its
+     * user is a student of the group with the same name (IT-1 holds every IT-1 student's phone).
+     */
+    static boolean inGroup(Map<String, Object> group, Map<String, Object> device) {
+        if (strings(group.get("deviceIds")).contains(str(device, "id"))) return true;
+        Map<String, Object> user = findIn(users, "username", str(device, "user"));
+        return user != null && !str(user, "group").isEmpty() && str(user, "group").equalsIgnoreCase(str(group, "name"));
+    }
+
+    /** Call with LOCK held. Makes a group for every student group that has none yet. True when one was added. */
+    static boolean ensureStudentGroups() {
+        boolean added = false;
+        for (Map<String, Object> user : users) {
+            String name = str(user, "group");
+            if (name.isEmpty() || groups.size() >= 100) continue;
+            boolean exists = false;
+            for (Map<String, Object> g : groups) exists |= str(g, "name").equalsIgnoreCase(name);
+            if (exists) continue;
+            Map<String, Object> group = new LinkedHashMap<>();
+            group.put("id", randomHex(6));
+            group.put("name", limit(name, 40));
+            group.put("deviceIds", new ArrayList<>());
+            groups.add(group);
+            added = true;
+        }
+        return added;
+    }
+
     /** Call with LOCK held. Comma joined names of every group this device is in, or "". */
     static String groupNamesFor(Map<String, Object> device) {
         String id = str(device, "id");
         StringBuilder sb = new StringBuilder();
         for (Map<String, Object> group : groups) {
-            if (strings(group.get("deviceIds")).contains(id)) {
+            if (inGroup(group, device)) {
                 if (sb.length() > 0) sb.append(", ");
                 sb.append(str(group, "name"));
             }
@@ -2119,7 +2754,11 @@ public class CurboxAdmin {
                         + " has been offline for over 10 minutes.";
                     notifyAdmin("offline", msg, device);
                 }
-                long limit = num(effective(device), "dailyLimitMinutes");
+                if (lastSeen > 0 && now - lastSeen > OFFLINE_DAY_ALERT_MS && !Boolean.TRUE.equals(device.get("offlineDayAlerted"))) {
+                    device.put("offlineDayAlerted", true);
+                    notifyAdmin("offline_day", personName(device) + " has been offline for over 1 day.", device);
+                }
+                long limit = num(sentRules(device), "dailyLimitMinutes");
                 if (limit > 0 && !today.equals(device.get("limitAlertedOn"))) {
                     Map<String, Object> day = usageDay(str(device, "id"), today);
                     if (day != null && num(day, "totalMs") >= limit * 60_000L) {
@@ -2544,7 +3183,7 @@ public class CurboxAdmin {
             if (via == null && strings(assign.get("users")).contains(user)) via = "user " + user;
             if (via == null) {
                 for (Map<String, Object> group : groups) {
-                    if (strings(assign.get("groups")).contains(str(group, "id")) && strings(group.get("deviceIds")).contains(id)) {
+                    if (strings(assign.get("groups")).contains(str(group, "id")) && inGroup(group, device)) {
                         via = "group " + str(group, "name");
                         break;
                     }
@@ -2731,14 +3370,50 @@ public class CurboxAdmin {
             if (set.size() > 5) throw new IllegalArgumentException();
             warnings = new ArrayList<>(set);
         }
-        if (limit == null && warnings == null) throw new IllegalArgumentException();
+        // weekendLimitMinutes: a number, or null for "same as weekdays".
+        boolean setWeekend = body.containsKey("weekendLimitMinutes");
+        Long weekend = body.get("weekendLimitMinutes") instanceof Number ? ((Number) body.get("weekendLimitMinutes")).longValue() : null;
+        if (weekend != null && (weekend < 0 || weekend > 1440)) throw new IllegalArgumentException();
+        Map<String, Object> cats = cleanCategoryLimits(body.get("categoryLimits"));
+        boolean setWeekendCats = body.containsKey("weekendCategoryLimits");
+        Map<String, Object> weekendCats = cleanCategoryLimits(body.get("weekendCategoryLimits"));
+        String action = str(body, "limitAction");
+        if (!action.isEmpty() && !LIMIT_ACTIONS.contains(action)) throw new IllegalArgumentException();
+        String zone = str(body, "zone").trim();
+        try {
+            if (!zone.isEmpty()) ZoneId.of(zone);
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException();
+        }
+        if (limit == null && warnings == null && !setWeekend && cats == null && !setWeekendCats && action.isEmpty()) throw new IllegalArgumentException();
         int updated = 0;
         synchronized (LOCK) {
             for (Map<String, Object> device : devices) {
                 if (!all && !ids.contains(str(device, "id"))) continue;
                 boolean changed = false;
+                if (!zone.isEmpty()) device.put("limitZone", zone);
                 if (limit != null && num(device, "dailyLimitMinutes") != limit) {
                     device.put("dailyLimitMinutes", limit);
+                    changed = true;
+                }
+                if (setWeekend && !java.util.Objects.equals(weekend, device.get("weekendLimitMinutes") instanceof Number ? num(device, "weekendLimitMinutes") : null)) {
+                    if (weekend == null) device.remove("weekendLimitMinutes");
+                    else device.put("weekendLimitMinutes", weekend);
+                    changed = true;
+                }
+                if (cats != null && !sameJson(cats, categoryLimitsOf(device, false))) {
+                    if (cats.isEmpty()) device.remove("categoryLimits");
+                    else device.put("categoryLimits", cats);
+                    changed = true;
+                }
+                if (setWeekendCats) {
+                    Object before = device.get("weekendCategoryLimits");
+                    if (weekendCats == null) device.remove("weekendCategoryLimits");
+                    else device.put("weekendCategoryLimits", weekendCats);
+                    changed |= !sameJson(before, device.get("weekendCategoryLimits"));
+                }
+                if (!action.isEmpty() && !action.equals(limitAction(device))) {
+                    device.put("limitAction", action);
                     changed = true;
                 }
                 if (warnings != null && !sameJson(warnings, warningsOf(device))) {
@@ -2807,6 +3482,8 @@ public class CurboxAdmin {
         out.put("blockSites", sites);
         out.put("blockAllApps", blockAll);
         out.put("enabled", !Boolean.FALSE.equals(in.get("enabled")));
+        String kind = str(in, "kind");
+        if (List.of("study", "sleep", "block").contains(kind)) out.put("kind", kind);
         return out;
     }
 
@@ -3340,7 +4017,9 @@ public class CurboxAdmin {
         // single source of truth even for an account already on the disk (Render restart
         // applies a changed CURBOX_ADMIN_USER / CURBOX_ADMIN_PASSWORD to the live account).
         if (applyEnvCredentials()) seeded = true;
+        if (ensureStudentGroups()) seeded = true;
         if (seeded) save();
+        hashPendingSoon();
     }
 
     /** Forces the admin login to the env vars when they are set; true when something changed. */

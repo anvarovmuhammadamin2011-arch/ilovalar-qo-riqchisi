@@ -1391,11 +1391,11 @@
     <string name="protection_release_done_body">Your admin no longer manages this phone. The app and website blocks from your admin are lifted.</string>
     <string name="protection_release_done_owner">MBSI is no longer the device owner, so you can uninstall it like any other app.</string>
     <!-- Admin block screen, daily limit warnings -->
-    <string name="admin_block_app_title">App restricted</string>
+    <string name="admin_block_app_title">Sorry, the admin blocked this</string>
     <string name="admin_block_site_title">Website restricted</string>
     <string name="admin_block_limit_title">Daily limit reached</string>
     <string name="admin_block_schedule_title">Not available right now</string>
-    <string name="admin_block_app_message">Do not open this app. Your admin has blocked it.</string>
+    <string name="admin_block_app_message">You cannot open this app. Your admin has blocked it.</string>
     <string name="admin_block_site_message">You can’t open this website — your admin has blocked it.</string>
     <string name="admin_block_scold_2">Again? It is still blocked. Close it and do something useful.</string>
     <string name="admin_block_scold_3">Third try! Put the phone down and open a book.</string>
@@ -1418,6 +1418,17 @@
     <string name="admin_block_schedule_message">Your admin set a time when this is not available.</string>
     <string name="admin_block_schedule_detail">%1$s, until %2$s</string>
     <string name="admin_block_limit_detail">Your time starts again at midnight, in %1$s.</string>
+    <string name="admin_block_category_message">You used all of today\'s time for %1$s.</string>
+    <string name="admin_category_social">social apps</string>
+    <string name="admin_category_games">games</string>
+    <string name="admin_category_video">video apps</string>
+    <string name="admin_category_messaging">messengers</string>
+    <string name="admin_category_browsers">browsers</string>
+    <string name="admin_ask_more_time">Ask for 15 more minutes</string>
+    <string name="admin_ask_sent">Request sent. A message comes when the admin answers.</string>
+    <string name="admin_ask_too_many">You asked 3 times today. Try again tomorrow.</string>
+    <string name="admin_ask_failed">Could not send. Check the internet and try again.</string>
+    <string name="admin_limit_soft_reached">Your daily limit is over. Please put the phone away.</string>
     <string name="admin_block_home">Back to home</string>
     <string name="admin_block_details">See details</string>
     <string name="admin_limit_channel">Daily phone time</string>

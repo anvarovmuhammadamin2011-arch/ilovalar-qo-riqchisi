@@ -984,6 +984,9 @@ class WarningActivity : AppCompatActivity() {
                 if (until > 0) getString(R.string.admin_focus_detail, android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(until))) else ""
             }
             "limit" -> {
+                categoryLabel(intent.getStringExtra("admin_limit_category"))?.let {
+                    view.tvMessage.text = getString(R.string.admin_block_category_message, it)
+                }
                 val now = java.time.LocalDateTime.now()
                 val minutes = java.time.Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay()).toMinutes()
                 getString(R.string.admin_block_limit_detail, if (minutes >= 60) "${minutes / 60}h ${minutes % 60}m" else "${minutes}m")
@@ -1021,9 +1024,48 @@ class WarningActivity : AppCompatActivity() {
         } else {
             view.btnDetails.visibility = View.GONE
         }
+        // At the limit the child may ask the admin for 15 more minutes, when the admin allows it.
+        if (kind == "limit" && intent.getBooleanExtra("admin_limit_ask", false) && neth.iecal.curbox.BuildConfig.SUPPORTS_ADMIN_LINK) {
+            view.btnDetails.visibility = View.VISIBLE
+            view.btnDetails.text = getString(R.string.admin_ask_more_time)
+            view.btnDetails.setOnClickListener { askMoreTime(view) }
+        }
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = goHome()
         })
+    }
+
+    private fun categoryLabel(category: String?): String? = when (category) {
+        "social" -> getString(R.string.admin_category_social)
+        "games" -> getString(R.string.admin_category_games)
+        "video" -> getString(R.string.admin_category_video)
+        "messaging" -> getString(R.string.admin_category_messaging)
+        "browsers" -> getString(R.string.admin_category_browsers)
+        else -> null
+    }
+
+    /** Sends "15 more minutes, please" to the admin. The answer comes as a message on the next sync. */
+    private fun askMoreTime(view: ActivityAdminBlockBinding) {
+        view.btnDetails.isEnabled = false
+        lifecycleScope.launch {
+            val config = DataStoreManager(this@WarningActivity).settings.first().adminLinkConfig
+            val code = withContext(Dispatchers.IO) {
+                runCatching {
+                    neth.iecal.curbox.utils.AdminLinkClient.post(
+                        config.serverUrl, "/api/device/time-request", org.json.JSONObject().put("minutes", 15), config.deviceToken
+                    ).code
+                }.getOrDefault(0)
+            }
+            view.tvDetail.visibility = View.VISIBLE
+            view.tvDetail.text = getString(
+                when (code) {
+                    200 -> R.string.admin_ask_sent
+                    429 -> R.string.admin_ask_too_many
+                    else -> R.string.admin_ask_failed
+                }
+            )
+            view.btnDetails.isEnabled = code != 200 && code != 429
+        }
     }
 
     /**

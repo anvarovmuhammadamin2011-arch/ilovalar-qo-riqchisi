@@ -40,7 +40,13 @@ data class AdminLinkConfig(
     /** When new rules from the admin last arrived. Never set unless they really changed. */
     val lastRulesChangeMs: Long = 0L,
     /** Focus time from the admin: until then only calls, the clock and emergency screens open. */
-    val focusUntilMs: Long = 0L
+    val focusUntilMs: Long = 0L,
+    /** Limits for kinds of apps, like 30 minutes of games a day. */
+    val categoryLimits: List<AdminCategoryLimit> = emptyList(),
+    /** At the limit the phone only tells the child, it does not block. */
+    val limitSoft: Boolean = false,
+    /** The limit screen lets the child ask the admin for 15 more minutes. */
+    val limitAsk: Boolean = false
 ) {
     fun isLinked(): Boolean = serverUrl.isNotEmpty() && deviceToken.isNotEmpty()
 

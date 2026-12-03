@@ -64,6 +64,20 @@ class AntiUninstallBlocker : BaseBlocker() {
             "uninstall", "удал", "chirish", "chirib", "chirilsin", "chirasiz", "ochir"
         )
         private val SERVICE_LABELS = listOf("App Blocker")
+        private const val PERMISSION_SCAN_INTERVAL_MS = 300L
+        private const val GRANTED_CHECK_INTERVAL_MS = 5000L
+        // Where an app's permissions can be turned off: the permission controller and phone makers' security apps.
+        private val PERMISSION_PACKAGES = setOf(
+            "com.google.android.permissioncontroller", "com.android.permissioncontroller",
+            "com.lbe.security.miui", "com.miui.securitycenter", "com.huawei.systemmanager",
+            "com.samsung.android.lool", "com.coloros.safecenter", "com.oplus.safecenter", "com.iqoo.secure"
+        )
+        // Settings words of a screen that turns one of our permissions off, in English, Russian and Uzbek.
+        private val PERMISSION_WORDS = listOf(
+            "allow", "permission", "access", "notification", "battery", "force stop", "disable", "restrict",
+            "разреш", "доступ", "уведомл", "батар", "останов", "отключ", "огранич",
+            "ruxsat", "bildirishnoma", "batareya", "xabarnoma", "to‘xtat", "toʻxtat", "to'xtat", "cheklash"
+        )
     }
 
     @Volatile private var config: AntiUninstallConfig = AntiUninstallConfig()
@@ -72,6 +86,9 @@ class AntiUninstallBlocker : BaseBlocker() {
     private var lastScreenScan = 0L
     private var lastUninstallScan = 0L
     private var lastCodeScreen = 0L
+    private var lastPermissionScan = 0L
+    private var lastGrantedCheck = 0L
+    @Volatile private var setupDone = false
     private lateinit var service: AppBlockerService
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -163,6 +180,11 @@ class AntiUninstallBlocker : BaseBlocker() {
         if (pkg == service.packageName) return
         val passwordProtected = managed || (current.isEnabled && current.mode == AntiUninstallMode.PASSWORD)
         if (passwordProtected && isUninstallScreen(event, pkg)) {
+            bounce()
+            return
+        }
+        // A managed phone: a screen that turns off one of Curbox's permissions sends the user home.
+        if (managed && isOwnPermissionScreen(event, pkg)) {
             bounce()
             return
         }
@@ -266,6 +288,54 @@ class AntiUninstallBlocker : BaseBlocker() {
             }
             if (!hasLabel) return false
             for (word in UNINSTALL_WORDS) {
+                val hits = root.findAccessibilityNodeInfosByText(word)
+                if (!hits.isNullOrEmpty()) {
+                    hits.forEach { NodeFinder.recycle(it) }
+                    return true
+                }
+            }
+            return false
+        } finally {
+            NodeFinder.recycle(root)
+        }
+    }
+
+    /**
+     * Curbox's own App info or permission screens (overlay, notifications, battery, usage access,
+     * force stop) in Settings or a permission app. Only once setup is done: while a permission is
+     * still missing, the admin must be able to grant it.
+     */
+    private fun isOwnPermissionScreen(event: AccessibilityEvent, pkg: String): Boolean {
+        val type = event.eventType
+        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        ) return false
+        val inPermissionApp = pkg in PERMISSION_PACKAGES
+        if (!inPermissionApp && pkg != SETTINGS_PACKAGE) return false
+        val now = SystemClock.uptimeMillis()
+        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && now - lastPermissionScan < PERMISSION_SCAN_INTERVAL_MS) return false
+        lastPermissionScan = now
+        if (now - lastGrantedCheck > GRANTED_CHECK_INTERVAL_MS) {
+            lastGrantedCheck = now
+            setupDone = neth.iecal.curbox.utils.PermissionUtils.hasOverlayPermission(service) &&
+                androidx.core.app.NotificationManagerCompat.from(service).areNotificationsEnabled() &&
+                ServiceProtectionManager.isIgnoringBatteryOptimizations(service)
+        }
+        if (!setupDone) return false
+
+        val root = service.rootInActiveWindow ?: return false
+        try {
+            val appName = service.getString(R.string.app_name)
+            var hasLabel = false
+            for (label in listOf(appName, "MBSI").distinct()) {
+                val hits = root.findAccessibilityNodeInfosByText(label)
+                if (!hits.isNullOrEmpty()) hasLabel = true
+                hits?.forEach { NodeFinder.recycle(it) }
+                if (hasLabel) break
+            }
+            if (!hasLabel) return false
+            if (inPermissionApp) return true
+            for (word in PERMISSION_WORDS) {
                 val hits = root.findAccessibilityNodeInfosByText(word)
                 if (!hits.isNullOrEmpty()) {
                     hits.forEach { NodeFinder.recycle(it) }
