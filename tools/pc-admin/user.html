@@ -86,15 +86,10 @@
     <div class="card">
       <h2>Sign in as a user</h2>
       <div class="muted">Ask your admin for your login and password. It works on any WiFi or internet.</div>
-      <div id="addressBox" class="hidden">
-        <label for="address">Server address</label>
-        <input id="address" placeholder="Like 192.168.1.94:8787" autocomplete="off">
-      </div>
       <label for="username">Login</label>
       <input id="username" autocomplete="username">
       <label for="password">Password</label>
       <input id="password" type="password" autocomplete="current-password">
-      <button class="link" id="otherServerBtn" type="button">Use another server address</button>
     </div>
     <div class="card">
       <h2>If you continue</h2>
@@ -107,7 +102,6 @@
     </div>
     <div id="signinError" class="error"></div>
     <button class="primary" id="signinBtn">Sign in and protect this computer</button>
-    <div class="center" style="margin-top:14px"><button class="link" id="adminLink" type="button">I am the admin: open the admin website</button></div>
   </section>
 
   <!-- Signed in: the person agrees first, then Windows asks -->
@@ -156,7 +150,6 @@
     </div>
     <div class="card">
       <div class="row"><span class="muted">This computer</span><span id="aComputer"></span></div>
-      <div class="row"><span class="muted">Admin computer</span><span id="aServer"></span></div>
       <div class="row"><span class="muted">Last checked</span><span id="aLast"></span></div>
     </div>
     <div class="card">
@@ -184,7 +177,6 @@
 const $ = (id) => document.getElementById(id);
 let current = "";
 let agentUrl = "";
-let adminUrl = "https://mbsi-server.onrender.com/";
 let busy = false;
 
 // ---------------------------------------------------------------- language
@@ -219,10 +211,8 @@ const UZ = {
   "This computer manages phones and computers.": "Bu kompyuter telefon va kompyuterlarni boshqaradi.",
   "An admin manages this computer.": "Bu kompyuterni admin boshqaradi.", "Sign in as a user": "Foydalanuvchi sifatida kirish",
   "Ask your admin for your login and password. It works on any WiFi or internet.": "Login va parolni admindan so‘rang. Istalgan WiFi yoki internetda ishlaydi.",
-  "Server address": "Server manzili", "Use another server address": "Boshqa server manzilini yozish",
-  "Check the server address.": "Server manzilini tekshiring.",
-  "Could not reach the server. Check that the internet is on and try again.": "Serverga ulanib bo‘lmadi. Internet yoqilganini tekshirib, qayta urinib ko‘ring.",
-  "Admin computer address": "Admin kompyuter manzili", "Login": "Login", "Password": "Parol", "If you continue": "Davom etsangiz",
+  "Could not connect. Check that the internet is on and try again.": "Ulanib bo‘lmadi. Internet yoqilganini tekshirib, qayta urinib ko‘ring.",
+  "Login": "Login", "Password": "Parol", "If you continue": "Davom etsangiz",
   "Your admin can see the programs installed on this computer.": "Admin bu kompyuterga o‘rnatilgan dasturlarni ko‘ra oladi.",
   "Your admin can block programs and websites here.": "Admin bu yerda dastur va saytlarni bloklay oladi.",
   "Only your admin can remove this link.": "Bu ulanishni faqat admin olib tashlay oladi.",
@@ -231,13 +221,12 @@ const UZ = {
   "Windows asks for permission now. Click Yes to finish.": "Windows hozir ruxsat so‘raydi. Tugatish uchun «Ha» (Yes / Да) ni bosing.",
   "Windows permission was not given, so protection is not on yet.": "Windows ruxsati berilmadi, shuning uchun himoya hali yoqilmagan.",
   "Try again": "Qayta urinish", "This computer is now protected": "Bu kompyuter endi himoyalangan", "Opening the status page.": "Holat sahifasi ochilmoqda.",
-  "Managed by your admin": "Admin boshqaruvida", "This computer": "Bu kompyuter", "Admin computer": "Admin kompyuteri", "Last checked": "Oxirgi tekshiruv",
+  "Managed by your admin": "Admin boshqaruvida", "This computer": "Bu kompyuter", "Last checked": "Oxirgi tekshiruv",
   "Blocked programs": "Bloklangan dasturlar", "Blocked websites": "Bloklangan saytlar", "Leave management": "Boshqaruvdan chiqish",
   "This computer is managed by your admin. To stop that, type the six digit code from your admin. Your admin's computer checks it.": "Bu kompyuter admin boshqaruvida. Buni to‘xtatish uchun admindan olgan olti xonali kodni yozing. Kodni admin kompyuteri tekshiradi.",
   "A Windows administrator account can still stop Curbox for PC. Your admin sees this computer go offline when that happens.": "Windows administrator hisobi baribir Curbox for PC ni to‘xtata oladi. Shunda admin bu kompyuterni oflayn deb ko‘radi.",
   "Only your admin can change these rules.": "Bu qoidalarni faqat admin o‘zgartira oladi.", "Like 192.168.1.94:8787": "Masalan 192.168.1.94:8787",
   "Six digit code": "Olti xonali kod", "Language": "Til",
-  "I am the admin: open the admin website": "Men adminman: admin saytini ochish",
   "Key not accepted": "Kalit qabul qilinmadi",
   "The server does not accept this computer's key any more. The last rules still apply. Ask your admin to remove this computer in the admin panel, then open MBSI PC and sign in again.": "Server bu kompyuter kalitini endi qabul qilmayapti. Oxirgi qoidalar ishlayveradi. Admindan bu kompyuterni admin panelda olib tashlashni so‘rang, keyin MBSI PC ni ochib qayta kiring.",
   "Do you allow MBSI to protect this computer?": "MBSI shu kompyuterni himoya qilishiga ruxsat berasizmi?",
@@ -336,7 +325,6 @@ async function refresh() {
   try { state = (await call("/local/state")).data; } catch (e) { return; }
   if (state.screen === "agent") { renderAgent(state); return; }
   agentUrl = state.agentUrl || agentUrl;
-  adminUrl = state.adminUrl || adminUrl;
   $("consentWho").textContent = signedInAs ? "Signed in as " + signedInAs + "." : "";
   switch (state.status) {
     case "choose": show("choose"); break;
@@ -345,10 +333,6 @@ async function refresh() {
       break;
     case "signin":
       if (current !== "signin") {
-        $("address").value = $("address").value || state.address || "";
-        // The internet server is used unless another address was typed before.
-        $("addressBox").classList.toggle("hidden", !$("address").value);
-        $("otherServerBtn").classList.toggle("hidden", !!$("address").value);
         $("setupNote").textContent = state.note || "";
         $("setupNote").classList.toggle("hidden", !state.note);
         $("notInstalled").classList.toggle("hidden", !!state.installed);
@@ -372,8 +356,6 @@ async function chooseAdmin(errorBox) {
   }
 }
 $("chooseAdmin").onclick = () => chooseAdmin("chooseError");
-// The admin works on the website with the admin login; this computer stays a user.
-$("adminLink").onclick = () => { window.open(adminUrl, "_blank", "noopener"); };
 
 $("releaseBtn").onclick = async () => {
   const code = $("releaseCode").value.trim();
@@ -403,7 +385,7 @@ async function signIn() {
   $("signinBtn").disabled = true;
   $("signinError").textContent = "";
   const { status, data } = await call("/local/signin", {
-    address: $("address").value, username: $("username").value, password: $("password").value
+    username: $("username").value, password: $("password").value
   });
   if (status === 200) {
     $("password").value = "";
@@ -411,11 +393,10 @@ async function signIn() {
     // Nothing changes yet: the next screen asks first, then Windows asks.
   } else {
     const messages = {
-      bad_address: "Check the server address.",
       missing: "Type your login and password.",
       wrong_login: "Wrong login or password.",
       locked: "Too many wrong tries. Wait 5 minutes and try again.",
-      unreachable: "Could not reach the server. Check that the internet is on and try again."
+      unreachable: "Could not connect. Check that the internet is on and try again."
     };
     $("signinError").textContent = messages[data.error] || "Something went wrong. Try again.";
   }
@@ -424,11 +405,6 @@ async function signIn() {
   refresh();
 }
 $("signinBtn").onclick = signIn;
-$("otherServerBtn").onclick = () => {
-  $("addressBox").classList.remove("hidden");
-  $("otherServerBtn").classList.add("hidden");
-  $("address").focus();
-};
 $("password").onkeydown = (e) => { if (e.key === "Enter") signIn(); };
 $("retryBtn").onclick = async () => { await call("/local/install", {}); refresh(); };
 
@@ -451,7 +427,6 @@ function renderAgent(s) {
   show("agent");
   $("aUser").textContent = s.username || "Not linked";
   $("aComputer").textContent = s.computerName || "";
-  $("aServer").textContent = s.server || "None";
   $("aLast").textContent = s.lastSyncMs ? new Date(s.lastSyncMs).toLocaleTimeString() : "Not yet";
 
   const states = {

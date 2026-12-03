@@ -182,15 +182,6 @@ final class PcUser {
         return id;
     }
 
-    static String lastAddress() {
-        try {
-            Path file = userDir().resolve("last-address.txt");
-            return Files.exists(file) ? new String(Files.readAllBytes(file), StandardCharsets.UTF_8).trim() : "";
-        } catch (IOException e) {
-            return "";
-        }
-    }
-
     static void writeAtomic(Path file, String text) throws IOException {
         Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
         Files.write(tmp, text.getBytes(StandardCharsets.UTF_8));
@@ -380,11 +371,8 @@ final class PcUser {
                     out.put("note", setupNote);
                     out.put("installed", CurboxAdmin.PACKAGED);
                     out.put("computerName", computerName());
-                    String last = lastAddress();
-                    // The internet server needs no typing; only another address is shown.
-                    out.put("address", last.equals(normalizeServerUrl(DEFAULT_SERVER_URL)) ? "" : last.replaceFirst("^http://", ""));
+                    // Nothing about the server or the admin: people at this computer never need it.
                     out.put("agentUrl", localUrl(AGENT_PORT));
-                    out.put("adminUrl", (last.isEmpty() ? normalizeServerUrl(DEFAULT_SERVER_URL) : last) + "/");
                     CurboxAdmin.sendJson(ex, 200, out);
                     return;
                 }
@@ -534,7 +522,8 @@ final class PcUser {
         link.put("blockedSites", new ArrayList<>());
         Files.createDirectories(userDir());
         writeAtomic(pendingFile(), CurboxAdmin.Json.write(link));
-        Files.write(userDir().resolve("last-address.txt"), url.getBytes(StandardCharsets.UTF_8));
+        // Earlier versions kept the server address here, where the user could read it.
+        Files.deleteIfExists(userDir().resolve("last-address.txt"));
         return "";
     }
 
@@ -851,7 +840,7 @@ final class PcUser {
     static void startHelper() {
         if (!CurboxAdmin.PACKAGED) return;
         try {
-            new ProcessBuilder(CurboxAdmin.APP_PATH, "--helper").start();
+            new ProcessBuilder(CurboxAdmin.APP_PATH, "--helper").directory(CurboxAdmin.neutralDir()).start();
         } catch (IOException e) {
             System.out.println("Could not start the helper: " + e);
         }
@@ -893,6 +882,9 @@ final class PcUser {
         }
         if (!linked || !CurboxAdmin.PACKAGED || DRY_RUN) return;
         browserDnsOk = os().browserPolicies(true);
+        // Put back a block list someone deleted from the browsers' settings.
+        List<String> sites = browserSites;
+        if (sites != null) browserBlockOk = os().browserBlocklist(blocklistRules(sites));
         startupOk = os().repairAgentService(CurboxAdmin.APP_PATH, agentDir());
         Boolean admin = os().adminSignedIn(os().signedInUsers());
         standardAccount = admin == null ? null : !admin;
@@ -903,7 +895,12 @@ final class PcUser {
         browserDnsOk = null;
         startupOk = null;
         standardAccount = null;
-        if (CurboxAdmin.PACKAGED && !DRY_RUN) os().browserPolicies(false);
+        if (CurboxAdmin.PACKAGED && !DRY_RUN) {
+            os().browserPolicies(false);
+            os().browserBlocklist(new ArrayList<>());
+        }
+        browserSites = new ArrayList<>();
+        browserBlockOk = null;
     }
     static volatile long agentStartedMs = 0L;
     static volatile long lastHelperStartMs = 0L;
@@ -1284,6 +1281,7 @@ final class PcUser {
             protection.put("usageHelper", helpersOk);
             protection.put("hostsFile", hostsOk);
             if (browserDnsOk != null) protection.put("browserDns", browserDnsOk);
+            if (browserBlockOk != null) protection.put("browserBlock", browserBlockOk);
             if (startupOk != null) protection.put("startupEntry", startupOk);
             if (standardAccount != null) protection.put("standardAccount", standardAccount);
             body.put("protection", protection);
@@ -1437,6 +1435,44 @@ final class PcUser {
             }
             hostsSites = siteList;
         }
+        // The hosts file blocks whole domains for every program; browsers also get the list,
+        // which is how parts of a site (youtube.com/shorts) are blocked on a computer.
+        if (CurboxAdmin.PACKAGED && !DRY_RUN && !siteList.equals(browserSites)) {
+            browserBlockOk = os().browserBlocklist(blocklistRules(siteList));
+            browserSites = siteList;
+        }
+    }
+
+    /** Sites last given to the browsers; null until the first time after start. */
+    static volatile List<String> browserSites = null;
+    static volatile Boolean browserBlockOk = null;
+
+    static final java.util.regex.Pattern BLOCK_RULE = java.util.regex.Pattern.compile(
+        "[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(/[a-z0-9._~%/+=&?-]*)?");
+
+    /**
+     * The admin's sites as browser rules: "youtube.com" or "youtube.com/shorts", lower case,
+     * without "http://" or "www.". Anything else (quotes, spaces, wildcards) is left out, so
+     * admin text can never become another registry value or policy.
+     */
+    static List<String> blocklistRules(List<String> sites) {
+        Set<String> rules = new LinkedHashSet<>();
+        for (String site : sites) {
+            String rule = site.trim().toLowerCase(Locale.ROOT).replaceFirst("^[a-z]+://", "");
+            if (rule.startsWith("www.")) rule = rule.substring(4);
+            while (rule.endsWith("/")) rule = rule.substring(0, rule.length() - 1);
+            if (rule.length() <= 200 && BLOCK_RULE.matcher(rule).matches()) rules.add(rule);
+            if (rules.size() >= 500) break;
+        }
+        return new ArrayList<>(rules);
+    }
+
+    /** Firefox wants a match pattern; "*." also covers the domain itself. */
+    static String firefoxPattern(String rule) {
+        int slash = rule.indexOf('/');
+        String host = slash < 0 ? rule : rule.substring(0, slash);
+        String path = slash < 0 ? "/" : rule.substring(slash);
+        return "*://*." + host + path + "*";
     }
 
     /** Days 1 (Monday) to 7; an end before the start means the schedule runs past midnight. */
@@ -1616,7 +1652,6 @@ final class PcUser {
             out.put("computerName", computerName());
             if (current != null) {
                 out.put("username", CurboxAdmin.str(current, "username"));
-                out.put("server", CurboxAdmin.str(current, "serverUrl").replaceFirst("^http://", ""));
                 List<Object> blockedPrograms = new ArrayList<>();
                 for (String exe : blockedExes) blockedPrograms.add(labels.getOrDefault(exe, exe));
                 out.put("blockedPrograms", blockedPrograms);

@@ -1009,8 +1009,10 @@ const UZ = {
   "On a normal phone the owner can still turn Curbox off in Android settings. If that happens, the phone goes offline here.": "Oddiy telefonda egasi Curbox ni Android sozlamalarida o‘chira oladi. Shunda telefon bu yerda oflayn bo‘lib ko‘rinadi.",
   "Close blocked programs within two seconds.": "Bloklangan dasturlarni ikki soniya ichida yopadi.",
   "Block whole websites, like youtube.com, for the whole computer.": "Butun kompyuter uchun butun saytni bloklaydi, masalan youtube.com.",
-  "Parts of a website, like youtube.com/shorts, cannot be blocked on a computer.": "Kompyuterda saytning bir qismini, masalan youtube.com/shorts, bloklab bo‘lmaydi.",
-  "A browser with secure DNS turned on can skip website blocks.": "Secure DNS yoqilgan brauzer sayt bloklarini chetlab o‘tishi mumkin.",
+  "Block parts of a website, like youtube.com/shorts, in Chrome, Edge, Firefox, Yandex, Brave and Opera.": "Saytning bir qismini, masalan youtube.com/shorts, Chrome, Edge, Firefox, Yandex, Brave va Opera'da bloklash.",
+  "Secure DNS is turned off in these browsers, so they cannot skip website blocks.": "Bu brauzerlarda Secure DNS o‘chiriladi, shuning uchun ular sayt bloklarini chetlab o‘ta olmaydi.",
+  "Firefox picks up a new block list when it is opened again.": "Firefox yangi bloklar ro‘yxatini qayta ochilganda oladi.",
+  "Browsers block the admin's websites": "Brauzerlar admin bloklagan saytlarni to‘sadi",
   "Type": "Turi", "Windows computer": "Windows kompyuter", "Android phone": "Android telefon", "Unknown": "Noma’lum", "Linked": "Ulangan",
   "Allow new apps": "Yangi ilovalarga ruxsat", "Block new apps": "Yangi ilovalarni bloklash",
   "New apps will be blocked.": "Yangi ilovalar bloklanadi.", "New apps will be allowed.": "Yangi ilovalarga ruxsat beriladi.",
@@ -1027,7 +1029,7 @@ const UZ = {
   "All blocked. The device gets it within 10 seconds.": "Hammasi bloklandi. Qurilma buni 10 soniya ichida oladi.",
   "Website, like youtube.com": "Sayt, masalan youtube.com", "Quick add": "Tez qo‘shish",
   "Block a group of popular websites on this device, the ticked devices, or every device.": "Mashhur saytlar guruhini shu qurilmada, belgilangan qurilmalarda yoki hammasida bloklang.",
-  "Add": "Qo‘shish", "On a computer the whole website is blocked. Paths like youtube.com/shorts only work on phones.": "Kompyuterda butun sayt bloklanadi. youtube.com/shorts kabi yo‘llar faqat telefonda ishlaydi.",
+  "Add": "Qo‘shish", "On a computer a path like youtube.com/shorts is blocked in the browsers; a whole website is blocked for every program.": "Kompyuterda youtube.com/shorts kabi yo‘l brauzerlarda bloklanadi; butun sayt esa barcha dasturlar uchun bloklanadi.",
   "Block a whole website, or a path like youtube.com/shorts.": "Butun saytni yoki youtube.com/shorts kabi yo‘lni bloklang.",
   "No blocked websites.": "Bloklangan sayt yo‘q.", "Not used on this computer.": "Bu kompyuterda ishlatilmaydi.",
   "Path (phones only)": "Yo‘l (faqat telefon)", "Whole domain": "Butun domen", "These websites will be blocked:": "Bu saytlar bloklanadi:",
@@ -1178,7 +1180,7 @@ const UZ = {
   "Blocked on every device": "Barcha qurilmalarda bloklangan",
   "One list for all phones and computers. Devices linked later get it too.": "Barcha telefon va kompyuterlar uchun bitta ro‘yxat. Keyin ulanadigan qurilmalarga ham tushadi.",
   "Websites to block on every device": "Barcha qurilmalarda bloklanadigan saytlar", "Block everywhere": "Hammasida bloklash",
-  "Paths like youtube.com/shorts only work on phones. On computers the whole website is blocked.": "youtube.com/shorts kabi yo‘llar faqat telefonda ishlaydi. Kompyuterda butun sayt bloklanadi.",
+
   "Block a group of popular websites on every device.": "Mashhur saytlar guruhini barcha qurilmalarda bloklang.",
   "These websites will be blocked on every device:": "Bu saytlar barcha qurilmalarda bloklanadi:",
   "No websites are blocked on every device yet.": "Hali barcha qurilmalarda bloklangan sayt yo‘q.",
@@ -3952,13 +3954,14 @@ const CAPABILITIES = {
   windows: [
     [true, "Close blocked programs within two seconds."],
     [true, "Block whole websites, like youtube.com, for the whole computer."],
-    [false, "Parts of a website, like youtube.com/shorts, cannot be blocked on a computer."],
-    [false, "A browser with secure DNS turned on can skip website blocks."]
+    [true, "Block parts of a website, like youtube.com/shorts, in Chrome, Edge, Firefox, Yandex, Brave and Opera."],
+    [true, "Secure DNS is turned off in these browsers, so they cannot skip website blocks."],
+    [false, "Firefox picks up a new block list when it is opened again."]
   ],
   linux: [
     [true, "Close blocked programs within two seconds."],
     [true, "Block whole websites, like youtube.com, for the whole computer."],
-    [false, "Parts of a website, like youtube.com/shorts, cannot be blocked on a computer."],
+    [true, "Block parts of a website, like youtube.com/shorts, in Chrome, Edge, Firefox, Yandex, Brave and Opera."],
     [false, "Live view and time per program need the Xorg desktop, not Wayland."]
   ]
 };
@@ -4183,7 +4186,7 @@ function updateDevSites(d) {
   if (!changed("sites", [d.id, d.blockedSites, d.platform, overview.globalSites])) return;
   const pc = isPc(d);
   $("siteHint").textContent = pc
-    ? "On a computer the whole website is blocked. Paths like youtube.com/shorts only work on phones."
+    ? "On a computer a path like youtube.com/shorts is blocked in the browsers; a whole website is blocked for every program."
     : "Block a whole website, or a path like youtube.com/shorts.";
   const list = $("siteList");
   list.replaceChildren();
@@ -6278,6 +6281,7 @@ const PROTECTION_LABELS = {
   usageHelper: "Usage helper",
   hostsFile: "Website blocking (hosts file)",
   browserDns: "Browsers cannot skip blocked websites",
+  browserBlock: "Browsers block the admin's websites",
   startupEntry: "Starts with the computer",
   standardAccount: "The user has a standard Windows account (cannot remove MBSI)"
 };
@@ -6454,7 +6458,7 @@ function mountWebsites(content) {
   const list = el("div");
   list.id = "globalList";
   c.append(form, err, list,
-    el("p", "small muted", "Paths like youtube.com/shorts only work on phones. On computers the whole website is blocked."));
+    el("p", "small muted", "On a computer a path like youtube.com/shorts is blocked in the browsers; a whole website is blocked for every program."));
 
   const quick = card("Quick add", "sparkle", "Block a group of popular websites on every device.");
   for (const [key, members] of Object.entries(overview.categories || {})) {

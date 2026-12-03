@@ -1365,9 +1365,9 @@
     <string name="protection_item_battery_short">Helps MBSI keep running and syncing</string>
     <string name="protection_item_battery_long">Turning off battery saving for MBSI helps it keep running and syncing. Some phones may still stop apps now and then.</string>
     <string name="protection_item_admin">Admin computer</string>
-    <string name="protection_item_admin_connected">Connected to %1$s</string>
-    <string name="protection_item_admin_offline">Cannot reach %1$s</string>
-    <string name="protection_item_admin_checking">Checking %1$s</string>
+    <string name="protection_item_admin_connected">Connected to your admin</string>
+    <string name="protection_item_admin_offline">Cannot reach your admin right now</string>
+    <string name="protection_item_admin_checking">Checking the connection</string>
     <string name="protection_item_admin_long">Your admin\'s server sends the rules over the internet. Without internet, your last rules keep working.</string>
     <string name="protection_mode_standard_title">Standard mode</string>
     <string name="protection_mode_standard_body">This is a normal phone. MBSI follows your admin\'s rules, but Android still lets the owner turn MBSI off or uninstall it.</string>

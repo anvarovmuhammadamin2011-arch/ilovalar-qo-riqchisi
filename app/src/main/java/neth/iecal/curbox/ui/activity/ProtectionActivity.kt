@@ -331,11 +331,11 @@ class ProtectionActivity : AppCompatActivity(), FixedBrandColors {
     private fun items(): List<Item> {
         val serviceOn = isDone(GrantStep.SERVICE)
         val openService = { openPastRestriction(null, ::openServiceScreen) }
-        val server = config.serverUrl.removePrefix("http://").removePrefix("https://")
+        // The server address is never shown: the person on this phone does not need it.
         val adminSummary = when (reachable) {
-            null -> getString(R.string.protection_item_admin_checking, server)
-            true -> getString(R.string.protection_item_admin_connected, server)
-            false -> getString(R.string.protection_item_admin_offline, server)
+            null -> getString(R.string.protection_item_admin_checking)
+            true -> getString(R.string.protection_item_admin_connected)
+            false -> getString(R.string.protection_item_admin_offline)
         }
         return listOf(
             Item(

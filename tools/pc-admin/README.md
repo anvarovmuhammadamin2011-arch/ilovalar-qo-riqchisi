@@ -64,9 +64,11 @@ The Dockerfile runs on any host with Docker (Railway, Fly.io, a VPS): build cont
    there. Either keep that service running until every device was linked again, or,
    better, give the new server your own domain (for example `mbsi.example.uz`) and use it
    from then on; a domain can later move to any host without touching the devices.
-3. New installs use the address typed under "Use another server address", or a rebuild
-   with `CURBOX_DEFAULT_SERVER` (computers) and `AdminLinkClient.DEFAULT_SERVER_URL`
-   (Android) changed to the new address.
+3. Computers never show or ask for the server address. New installs use the server in
+   `mbsi-link.txt` (downloaded from the new panel, so it already names the new server),
+   or the built in default: change it in `PcUser.defaultServerUrl()` (computers) and
+   `AdminLinkClient.DEFAULT_SERVER_URL` (Android), rebuild, and put the new
+   `MBSI-PC-Setup.exe` and APK in `server/` so the new panel serves them.
 
 ## Share with other computers
 

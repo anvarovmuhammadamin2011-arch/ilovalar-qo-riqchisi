@@ -99,6 +99,15 @@ interface PcOs {
         return false;
     }
 
+    /**
+     * With admin rights: browsers block these sites themselves, whole domains and parts like
+     * youtube.com/shorts, which the hosts file cannot do. Empty removes MBSI's list. Each entry
+     * is already checked by {@link PcUser#blocklistRules}. True when the list is in place.
+     */
+    default boolean browserBlocklist(List<String> rules) {
+        return false;
+    }
+
     /** With admin rights: true when the agent's start up entry exists; else it is made again. */
     default boolean repairAgentService(String appPath, Path agentDir) {
         return true;

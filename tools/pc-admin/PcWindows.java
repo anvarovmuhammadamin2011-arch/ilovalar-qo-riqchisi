@@ -58,7 +58,10 @@ final class PcWindows implements PcOs {
         "  public static uint IdleMs() { LastInput i = new LastInput(); i.Size = (uint)Marshal.SizeOf(i); if (!GetLastInputInfo(ref i)) return 0; return unchecked((uint)Environment.TickCount - i.Time); }",
         "}",
         "'@",
-        "while ($true) {",
+        // .NET drops write errors on a closed console pipe, so a killed helper would leave
+        // this loop running for good (and holding its folder): it watches the helper instead.
+        "$helper = [Diagnostics.Process]::GetProcessById(HELPER_PID)",
+        "while (-not $helper.HasExited) {",
         "  $id = [CurboxFront]::Pid(); $name = ''",
         "  if ($id -gt 0) { try { $name = [Diagnostics.Process]::GetProcessById([int]$id).ProcessName } catch { } }",
         "  [Console]::Out.WriteLine(\"$id|$([CurboxFront]::IdleMs())|$name\"); [Console]::Out.Flush()",
@@ -191,7 +194,10 @@ final class PcWindows implements PcOs {
         String script = "$p = Start-Process -FilePath '" + exe.replace("'", "''") + "'"
             + " -ArgumentList '" + flag + "', '\"" + argument.replace("'", "''") + "\"'"
             + " -Verb RunAs -Wait -PassThru; exit $p.ExitCode";
-        return CurboxAdmin.runQuietly("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script);
+        // Encoded: Java does not escape the quotes inside a -Command argument, so a path with
+        // spaces ("Curbox for PC") reached the app cut up and the install failed.
+        String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
+        return CurboxAdmin.runQuietly("powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded);
     }
 
     /** Registers the agent as a Windows task that runs as SYSTEM at start up, then starts it. */
@@ -238,6 +244,42 @@ final class PcWindows implements PcOs {
             else CurboxAdmin.runQuietly("reg", "delete", FIREFOX_DOH_KEY, "/v", value, "/f");
         }
         return on && ok;
+    }
+
+    /**
+     * One .reg file replaces MBSI's lists in every browser at once: Chromium browsers read
+     * URLBlocklist, Firefox reads WebsiteFilter (at its next start). Removing a key first
+     * drops rules the admin took away.
+     */
+    @Override
+    public boolean browserBlocklist(List<String> rules) {
+        StringBuilder reg = new StringBuilder("Windows Registry Editor Version 5.00\r\n\r\n");
+        for (String key : CHROMIUM_POLICY_KEYS) {
+            String full = key.replace("HKLM\\", "HKEY_LOCAL_MACHINE\\") + "\\URLBlocklist";
+            reg.append("[-").append(full).append("]\r\n\r\n");
+            if (rules.isEmpty()) continue;
+            reg.append("[").append(full).append("]\r\n");
+            for (int i = 0; i < rules.size(); i++) {
+                reg.append('"').append(i + 1).append("\"=\"").append(rules.get(i)).append("\"\r\n");
+            }
+            reg.append("\r\n");
+        }
+        String firefox = FIREFOX_DOH_KEY.replace("HKLM\\", "HKEY_LOCAL_MACHINE\\").replace("\\DNSOverHTTPS", "\\WebsiteFilter");
+        reg.append("[-").append(firefox).append("]\r\n\r\n");
+        if (!rules.isEmpty()) {
+            reg.append("[").append(firefox).append("\\Block]\r\n");
+            int n = 1;
+            for (String rule : rules) reg.append('"').append(n++).append("\"=\"").append(PcUser.firefoxPattern(rule)).append("\"\r\n");
+            reg.append("\r\n");
+        }
+        try {
+            Path file = PcUser.agentDir().resolve("browser-blocklist.reg");
+            writeUtf16(file, reg.toString());
+            return CurboxAdmin.runQuietly("reg", "import", file.toString()) == 0;
+        } catch (IOException e) {
+            System.out.println("Browser block list failed: " + e);
+            return false;
+        }
     }
 
     /** A deleted start up task comes back, so ending the agent once does not end it for good. */
@@ -414,9 +456,10 @@ final class PcWindows implements PcOs {
 
     @Override
     public ProcessBuilder frontWindowReader() {
-        String encoded = Base64.getEncoder().encodeToString(TRACKER_SCRIPT.getBytes(StandardCharsets.UTF_16LE));
+        String script = TRACKER_SCRIPT.replace("HELPER_PID", Long.toString(ProcessHandle.current().pid()));
+        String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
         return new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive",
-            "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded);
+            "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded).directory(CurboxAdmin.neutralDir());
     }
 
     @Override

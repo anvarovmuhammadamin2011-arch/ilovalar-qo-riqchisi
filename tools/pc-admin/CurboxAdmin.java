@@ -450,6 +450,16 @@ public class CurboxAdmin {
         openWindow("http://localhost:" + PORT);
     }
 
+    /**
+     * The folder long running child processes start in. Started in the app's own folder they
+     * would hold it open, and the next install could not replace it.
+     */
+    static java.io.File neutralDir() {
+        String root = System.getenv("SystemRoot");
+        java.io.File dir = new java.io.File(root != null ? root : "/");
+        return dir.isDirectory() ? dir : new java.io.File(System.getProperty("java.io.tmpdir"));
+    }
+
     static void openWindow(String url) {
         // Automated tests run the app without opening windows on the desktop.
         if ("1".equals(System.getenv("CURBOX_NO_WINDOW"))) return;
@@ -460,7 +470,7 @@ public class CurboxAdmin {
         for (String edge : edges) {
             if (!Files.exists(Paths.get(edge))) continue;
             try {
-                new ProcessBuilder(edge, "--app=" + url, "--window-size=1280,860").start();
+                new ProcessBuilder(edge, "--app=" + url, "--window-size=1280,860").directory(neutralDir()).start();
                 return;
             } catch (IOException e) {
                 System.out.println("Could not start Edge: " + e);

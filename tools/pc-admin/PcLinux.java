@@ -322,15 +322,42 @@ final class PcLinux implements PcOs {
     };
     static final String POLICY_FILE = "mbsi.json";
 
+    /** What MBSI last asked browsers for; one file per browser holds both. */
+    private boolean dohOff = false;
+    private List<String> blockRules = new ArrayList<>();
+
     @Override
     public boolean browserPolicies(boolean on) {
+        dohOff = on;
+        return writeBrowserPolicies() && on;
+    }
+
+    @Override
+    public boolean browserBlocklist(List<String> rules) {
+        blockRules = new ArrayList<>(rules);
+        return writeBrowserPolicies();
+    }
+
+    /** Marks the Firefox policies file as MBSI's own, so a file someone else wrote is never touched. */
+    static final Path FIREFOX_POLICIES = Paths.get("/etc/firefox/policies/policies.json");
+    static final Path FIREFOX_MINE = Paths.get("/etc/firefox/policies/.mbsi");
+
+    private boolean writeBrowserPolicies() {
+        boolean any = dohOff || !blockRules.isEmpty();
+        StringBuilder chromium = new StringBuilder("{");
+        if (dohOff) chromium.append("\"DnsOverHttpsMode\": \"off\"");
+        if (!blockRules.isEmpty()) {
+            if (dohOff) chromium.append(", ");
+            chromium.append("\"URLBlocklist\": ").append(jsonList(blockRules));
+        }
+        chromium.append("}\n");
         boolean ok = true;
         for (String dir : CHROMIUM_POLICY_DIRS) {
             Path file = Paths.get(dir, POLICY_FILE);
             try {
-                if (on) {
+                if (any) {
                     Files.createDirectories(file.getParent());
-                    Files.write(file, "{\"DnsOverHttpsMode\": \"off\"}\n".getBytes(StandardCharsets.UTF_8));
+                    Files.write(file, chromium.toString().getBytes(StandardCharsets.UTF_8));
                     Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
                 } else {
                     Files.deleteIfExists(file);
@@ -339,21 +366,36 @@ final class PcLinux implements PcOs {
                 ok = false;
             }
         }
-        // Firefox has one shared policies file; it is left alone when someone else wrote it.
-        Path firefox = Paths.get("/etc/firefox/policies/policies.json");
-        String ours = "{\"policies\": {\"DNSOverHTTPS\": {\"Enabled\": false, \"Locked\": true}}}\n";
+        List<String> patterns = new ArrayList<>();
+        for (String rule : blockRules) patterns.add(PcUser.firefoxPattern(rule));
+        StringBuilder firefox = new StringBuilder("{\"policies\": {");
+        if (dohOff) firefox.append("\"DNSOverHTTPS\": {\"Enabled\": false, \"Locked\": true}");
+        if (!patterns.isEmpty()) {
+            if (dohOff) firefox.append(", ");
+            firefox.append("\"WebsiteFilter\": {\"Block\": ").append(jsonList(patterns)).append("}");
+        }
+        firefox.append("}}\n");
         try {
-            boolean mine = Files.exists(firefox) && new String(Files.readAllBytes(firefox), StandardCharsets.UTF_8).equals(ours);
-            if (on && (mine || !Files.exists(firefox))) {
-                Files.createDirectories(firefox.getParent());
-                Files.write(firefox, ours.getBytes(StandardCharsets.UTF_8));
-            } else if (!on && mine) {
-                Files.delete(firefox);
+            boolean mine = Files.exists(FIREFOX_MINE);
+            if (any && (mine || !Files.exists(FIREFOX_POLICIES))) {
+                Files.createDirectories(FIREFOX_POLICIES.getParent());
+                Files.write(FIREFOX_POLICIES, firefox.toString().getBytes(StandardCharsets.UTF_8));
+                Files.write(FIREFOX_MINE, new byte[0]);
+            } else if (!any && mine) {
+                Files.deleteIfExists(FIREFOX_POLICIES);
+                Files.deleteIfExists(FIREFOX_MINE);
             }
         } catch (IOException e) {
             ok = false;
         }
-        return on && ok;
+        return ok;
+    }
+
+    /** The rules are plain domains and paths (checked before), so no escaping is needed. */
+    static String jsonList(List<String> items) {
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < items.size(); i++) sb.append(i == 0 ? "" : ", ").append('"').append(items.get(i)).append('"');
+        return sb.append(']').toString();
     }
 
     @Override

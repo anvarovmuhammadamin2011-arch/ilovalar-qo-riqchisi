@@ -223,17 +223,32 @@ static class MbsiInstaller
             RunQuietly("schtasks", "/End /TN \"" + AgentTask + "\"");
             StopRunningCopies(target);
             StopRunningCopies(userCopy);
-            if (Directory.Exists(target))
+            bool inPlace = false;
+            if (Directory.Exists(target) && !TryMove(target, old))
             {
-                if (!TryMove(target, old))
+                // Another program started in this folder holds it (not its files): the folder
+                // stays, and only what is inside it is replaced.
+                if (!ClearFolder(target))
                 {
                     DeleteQuietly(staging);
                     Fail("MBSI PC hozir ishlayapti va uni yopib boʻlmadi.\n"
                         + "Kompyuterni qayta yoqing, keyin yana urinib koʻring.");
                     return;
                 }
+                inPlace = true;
             }
-            Directory.Move(Path.Combine(staging, AppFolder), target);
+            string staged = Path.Combine(staging, AppFolder);
+            if (inPlace)
+            {
+                foreach (string dir in Directory.GetDirectories(staged))
+                    Directory.Move(dir, Path.Combine(target, Path.GetFileName(dir)));
+                foreach (string file in Directory.GetFiles(staged))
+                    File.Move(file, Path.Combine(target, Path.GetFileName(file)));
+            }
+            else
+            {
+                Directory.Move(staged, target);
+            }
             DeleteQuietly(staging);
             DeleteQuietly(old);
 
@@ -321,6 +336,25 @@ static class MbsiInstaller
             try
             {
                 Directory.Move(from, to);
+                return true;
+            }
+            catch (IOException) { Thread.Sleep(500); }
+            catch (UnauthorizedAccessException) { Thread.Sleep(500); }
+        }
+        return false;
+    }
+
+    /** Empties a folder that cannot be moved; false when a file in it is still in use. */
+    static bool ClearFolder(string dir)
+    {
+        for (int i = 0; i < 10; i++)
+        {
+            try
+            {
+                foreach (string file in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                    File.SetAttributes(file, FileAttributes.Normal);
+                foreach (string sub in Directory.GetDirectories(dir)) Directory.Delete(sub, true);
+                foreach (string file in Directory.GetFiles(dir)) File.Delete(file);
                 return true;
             }
             catch (IOException) { Thread.Sleep(500); }

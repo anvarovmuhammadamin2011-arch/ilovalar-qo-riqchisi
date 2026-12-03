@@ -203,9 +203,9 @@
     <string name="protection_item_battery_short">MBSI ishlashi va sinxronlanishiga yordam beradi</string>
     <string name="protection_item_battery_long">MBSI uchun batareya tejashni oʻchirish uning ishlashi va sinxronlanishiga yordam beradi. Baʼzi telefonlar baribir ilovalarni vaqti vaqti bilan toʻxtatishi mumkin.</string>
     <string name="protection_item_admin">Admin kompyuteri</string>
-    <string name="protection_item_admin_connected">%1$s ga ulangan</string>
-    <string name="protection_item_admin_offline">%1$s ga ulanib boʻlmayapti</string>
-    <string name="protection_item_admin_checking">%1$s tekshirilmoqda</string>
+    <string name="protection_item_admin_connected">Admin bilan ulangan</string>
+    <string name="protection_item_admin_offline">Hozir admin bilan ulanib boʻlmayapti</string>
+    <string name="protection_item_admin_checking">Ulanish tekshirilmoqda</string>
     <string name="protection_item_admin_long">Qoidalarni admin serveri internet orqali yuboradi. Internet boʻlmasa, oxirgi qoidalaringiz ishlayveradi.</string>
     <string name="protection_mode_standard_title">Oddiy rejim</string>
     <string name="protection_mode_standard_body">Bu oddiy telefon. MBSI admin qoidalariga amal qiladi, lekin Android egasiga MBSI ni oʻchirish yoki olib tashlashga baribir ruxsat beradi.</string>
