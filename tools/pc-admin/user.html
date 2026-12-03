@@ -107,7 +107,7 @@
     </div>
     <div id="signinError" class="error"></div>
     <button class="primary" id="signinBtn">Sign in and protect this computer</button>
-    <div class="center" style="margin-top:14px"><button class="link" id="adminLink" type="button">This is the admin's computer</button></div>
+    <div class="center" style="margin-top:14px"><button class="link" id="adminLink" type="button">I am the admin: open the admin website</button></div>
   </section>
 
   <!-- Waiting for Windows permission, failure, done -->
@@ -169,6 +169,7 @@
 const $ = (id) => document.getElementById(id);
 let current = "";
 let agentUrl = "";
+let adminUrl = "https://mbsi-server.onrender.com/";
 let busy = false;
 
 // ---------------------------------------------------------------- language
@@ -221,8 +222,7 @@ const UZ = {
   "A Windows administrator account can still stop Curbox for PC. Your admin sees this computer go offline when that happens.": "Windows administrator hisobi baribir Curbox for PC ni to‘xtata oladi. Shunda admin bu kompyuterni oflayn deb ko‘radi.",
   "Only your admin can change these rules.": "Bu qoidalarni faqat admin o‘zgartira oladi.", "Like 192.168.1.94:8787": "Masalan 192.168.1.94:8787",
   "Six digit code": "Olti xonali kod", "Language": "Til",
-  "This is the admin's computer": "Bu admin kompyuteri",
-  "Open the admin panel on this computer instead of signing in as a user?": "Foydalanuvchi sifatida kirish o‘rniga shu kompyuterda admin panel ochilsinmi?"
+  "I am the admin: open the admin website": "Men adminman: admin saytini ochish"
 };
 const UZ_PATTERNS = [
   [/^That code is not right\. Tries left: (\d+)\.$/, "Kod noto‘g‘ri. Qolgan urinishlar: $1."],
@@ -314,6 +314,7 @@ async function refresh() {
   try { state = (await call("/local/state")).data; } catch (e) { return; }
   if (state.screen === "agent") { renderAgent(state); return; }
   agentUrl = state.agentUrl || agentUrl;
+  adminUrl = state.adminUrl || adminUrl;
   switch (state.status) {
     case "choose": show("choose"); break;
     case "signin":
@@ -346,10 +347,8 @@ async function chooseAdmin(errorBox) {
   }
 }
 $("chooseAdmin").onclick = () => chooseAdmin("chooseError");
-// The sign in form is the first screen; only the admin's own computer needs this link.
-$("adminLink").onclick = () => {
-  if (confirm(tr("Open the admin panel on this computer instead of signing in as a user?"))) chooseAdmin("signinError");
-};
+// The admin works on the website with the admin login; this computer stays a user.
+$("adminLink").onclick = () => { window.open(adminUrl, "_blank", "noopener"); };
 
 $("releaseBtn").onclick = async () => {
   const code = $("releaseCode").value.trim();

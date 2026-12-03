@@ -203,9 +203,9 @@ public class CurboxAdmin {
         if (PACKAGED) redirectLogs(DATA_DIR, "curbox-for-pc.log");
 
         if (desktopApp) {
+            // The admin works on the website (mbsi-server); a computer is a user unless someone
+            // picked the admin role on it on purpose. Old admin data alone no longer makes it one.
             String mode = PcUser.readMode();
-            // Installs from before roles existed already hold admin data: keep them admin.
-            if (!PcUser.modeFileExists() && Files.exists(DATA)) mode = PcUser.MODE_ADMIN;
             if (PcUser.MODE_USER.equals(mode)) {
                 if (!background) PcUser.openUserWindow();
                 return;

@@ -384,6 +384,7 @@ final class PcUser {
                     // The internet server needs no typing; only another address is shown.
                     out.put("address", last.equals(normalizeServerUrl(DEFAULT_SERVER_URL)) ? "" : last.replaceFirst("^http://", ""));
                     out.put("agentUrl", localUrl(AGENT_PORT));
+                    out.put("adminUrl", (last.isEmpty() ? normalizeServerUrl(DEFAULT_SERVER_URL) : last) + "/");
                     CurboxAdmin.sendJson(ex, 200, out);
                     return;
                 }

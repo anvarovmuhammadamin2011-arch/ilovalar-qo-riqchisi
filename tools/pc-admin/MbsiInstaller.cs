@@ -330,19 +330,39 @@ static class MbsiInstaller
             Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
             Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms)
         };
-        Type shellType = Type.GetTypeFromProgID("WScript.Shell");
-        object shell = Activator.CreateInstance(shellType);
         foreach (string place in places)
         {
             try { File.Delete(Path.Combine(place, OldShortcutName + ".lnk")); } catch (Exception) { }
-            object link = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell,
-                new object[] { Path.Combine(place, ShortcutName + ".lnk") });
+            SaveShortcut(Path.Combine(place, ShortcutName + ".lnk"), exe, workDir);
+        }
+        // Some PCs refuse the shared desktop (a security tool, a redirected folder): then the
+        // icon goes on the installing person's own desktop, so there is always one to click.
+        string shared = Path.Combine(places[0], ShortcutName + ".lnk");
+        if (!File.Exists(shared))
+        {
+            string own = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), ShortcutName + ".lnk");
+            SaveShortcut(own, exe, workDir);
+        }
+    }
+
+    static bool SaveShortcut(string file, string exe, string workDir)
+    {
+        try
+        {
+            Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+            object shell = Activator.CreateInstance(shellType);
+            object link = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { file });
             Type linkType = link.GetType();
             linkType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, link, new object[] { exe });
             linkType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, link, new object[] { workDir });
             linkType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, link, new object[] { exe + ",0" });
             linkType.InvokeMember("Description", BindingFlags.SetProperty, null, link, new object[] { "MBSI PC: telefonlar va kompyuterlarni boshqarish" });
             linkType.InvokeMember("Save", BindingFlags.InvokeMethod, null, link, null);
+            return File.Exists(file);
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 
