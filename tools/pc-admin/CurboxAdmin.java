@@ -3549,7 +3549,7 @@ public class CurboxAdmin {
             + "<section><h2>Telefon (Android)</h2><p><a class=\"b\" href=\"/download/mbsi.apk\">APK ni yuklab olish</a></p>"
             + "<small>O'rnatgandan keyin o'quvchi login va parol bilan kiradi.</small></section>"
             + "<section><h2>Windows kompyuter</h2><p><a class=\"b\" href=\"/download/mbsi-pc.exe\">Windows o'rnatuvchisi</a></p>"
-            + "<small>Administrator hisobida ishga tushiring. O'rnatilgach, ochilgan oynada server manzili, login va parolni kiriting.</small></section>"
+            + "<small>Ishga tushiring, «Ha, roziman» ni, Windows so'raganda «Ha» ni bosing. O'rnatilgach, ochilgan oynada foydalanuvchi login va parolini kiriting.</small></section>"
             + "<section><h2>Linux kompyuter (Ubuntu/Debian)</h2><p><a class=\"b\" href=\"/download/mbsi.deb\">.deb paketni yuklab olish</a></p>"
             + "<small>O'rnatish: <code>sudo apt install ./mbsi_amd64.deb</code>, so'ng ulash: <code>sudo mbsi --link</code></small></section>"
             + "</body></html>";
