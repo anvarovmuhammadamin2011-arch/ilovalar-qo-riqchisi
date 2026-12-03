@@ -10,8 +10,19 @@ if not defined JAVA_EXE (
 )
 if not defined JAVA_EXE set "JAVA_EXE=java"
 
+set "JAVAC_EXE=%JAVA_EXE:java.exe=javac.exe%"
+if "%JAVA_EXE%"=="java" set "JAVAC_EXE=javac"
+set "CLASSES=%TEMP%\curbox-admin-classes"
+if exist "%CLASSES%" rmdir /s /q "%CLASSES%"
+"%JAVAC_EXE%" --release 17 -encoding UTF-8 -d "%CLASSES%" *.java
+if errorlevel 1 (
+  echo Compiling Curbox Admin failed. Press any key to close this window.
+  pause >nul
+  exit /b 1
+)
+
 start "" "http://localhost:8787"
-"%JAVA_EXE%" CurboxAdmin.java
+"%JAVA_EXE%" -cp "%CLASSES%" CurboxAdmin
 echo.
 echo Curbox Admin stopped. Press any key to close this window.
 pause >nul

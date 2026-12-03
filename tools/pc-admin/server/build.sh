@@ -27,7 +27,8 @@ fi
 
 echo "Compiling..."
 rm -rf build && mkdir -p build/classes/web
-"$JDK/bin/javac" --release 17 -encoding UTF-8 -d build/classes CurboxAdmin.java
+"$JDK/bin/javac" --release 17 -encoding UTF-8 -d build/classes *.java
+"$JDK/bin/java" -cp build/classes PcSelfTest
 cp admin.html user.html logo.png favicon.ico build/classes/web/
 "$JDK/bin/jar" --create --file build/mbsi-server.jar --main-class CurboxAdmin -C build/classes .
 echo "Built build/mbsi-server.jar"

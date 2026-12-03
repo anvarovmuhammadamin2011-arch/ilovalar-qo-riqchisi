@@ -40,8 +40,11 @@ foreach ($dir in @($Build, (Join-Path $Dist $AppName))) {
 New-Item -ItemType Directory -Force $Classes, (Join-Path $Classes 'web'), $JarDir, $Dist | Out-Null
 
 Write-Host 'Compiling...'
-& (Join-Path $Bin 'javac.exe') --release 17 -encoding UTF-8 -d $Classes (Join-Path $Here 'CurboxAdmin.java')
+$Sources = Get-ChildItem -Path $Here -Filter '*.java' | ForEach-Object { $_.FullName }
+& (Join-Path $Bin 'javac.exe') --release 17 -encoding UTF-8 -d $Classes $Sources
 if ($LASTEXITCODE -ne 0) { throw 'javac failed' }
+& (Join-Path $Bin 'java.exe') -cp $Classes PcSelfTest
+if ($LASTEXITCODE -ne 0) { throw 'self test failed' }
 
 # The page, logo and icon ship inside the jar under web/.
 foreach ($file in @('admin.html', 'user.html', 'logo.png', 'favicon.ico')) {

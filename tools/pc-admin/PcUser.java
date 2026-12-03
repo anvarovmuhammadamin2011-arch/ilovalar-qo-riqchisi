@@ -1,0 +1,1253 @@
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+
+import javax.imageio.ImageIO;
+import java.awt.CheckboxMenuItem;
+import java.awt.Desktop;
+import java.awt.GraphicsEnvironment;
+import java.awt.Image;
+import java.awt.MenuItem;
+import java.awt.PopupMenu;
+import java.awt.SystemTray;
+import java.awt.TrayIcon;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.PrintStream;
+import java.net.BindException;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URL;
+import java.net.URLDecoder;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.security.SecureRandom;
+import javax.crypto.SecretKeyFactory;
+import javax.crypto.spec.PBEKeySpec;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
+
+/**
+ * The user side of Curbox for PC: a computer that an admin manages.
+ *
+ * Setup runs as the signed in Windows user on 127.0.0.1:8789. It asks Admin or User,
+ * signs in to the admin's Curbox for PC, and then one Windows permission prompt
+ * installs the agent.
+ *
+ * The agent runs as a Windows task under SYSTEM on 127.0.0.1:8788. It syncs with the
+ * admin every 10 seconds, reports the programs in the Start menu, closes blocked
+ * programs and blocks websites in its own marked part of the hosts file. Only the
+ * admin can remove the link; removing it lifts every block.
+ */
+final class PcUser {
+
+    static final String MODE_ADMIN = "admin";
+    static final String MODE_USER = "user";
+    static final String MODE_NONE = "none";
+    static final String APP_VERSION = "3.0.0 (PC)";
+    static final int AGENT_PORT = CurboxAdmin.envInt("CURBOX_AGENT_PORT", 8788);
+    static final int SETUP_PORT = CurboxAdmin.envInt("CURBOX_SETUP_PORT", 8789);
+    static final int DEFAULT_ADMIN_PORT = 8787;
+    /** The MBSI server on the internet, used when nobody types another address. */
+    static final String DEFAULT_SERVER_URL = defaultServerUrl();
+
+    static String defaultServerUrl() {
+        String url = System.getenv("CURBOX_DEFAULT_SERVER");
+        return url == null || url.trim().isEmpty() ? "https://mbsi-server.onrender.com" : url.trim();
+    }
+    /**
+     * CURBOX_DRY_RUN=1: the agent only logs what it would close, and touches the hosts file
+     * only when CURBOX_HOSTS_FILE points somewhere else. For trying the agent on a work computer.
+     */
+    static final boolean DRY_RUN = "1".equals(System.getenv("CURBOX_DRY_RUN"));
+    static final long SYNC_MS = 10_000L;
+    static final long ENFORCE_MS = 2_000L;
+    static final long PROGRAMS_MS = 10 * 60_000L;
+    static final String HOSTS_START = "# >>> Curbox for PC: websites blocked by your admin";
+    static final String HOSTS_END = "# <<< Curbox for PC";
+
+    private static PcOs os;
+
+    /** The operating system layer, picked on first use (the server never needs it). */
+    static synchronized PcOs os() {
+        if (os == null) os = PcOs.current();
+        return os;
+    }
+
+    static final class Response {
+        final int code;
+        final String body;
+
+        Response(int code, String body) {
+            this.code = code;
+            this.body = body;
+        }
+    }
+
+    // ------------------------------------------------------------ locations
+
+    /** Per Windows user: role, sign in leftovers. Same folder as the admin data. */
+    static Path userDir() {
+        return CurboxAdmin.DATA_DIR;
+    }
+
+    /** Shared by the SYSTEM agent: the link to the admin and its log. */
+    static Path agentDir() {
+        String override = System.getenv("CURBOX_AGENT_DIR");
+        if (override != null && !override.trim().isEmpty()) return Paths.get(override.trim());
+        return os().defaultAgentDir();
+    }
+
+    static Path hostsFile() {
+        String override = System.getenv("CURBOX_HOSTS_FILE");
+        if (override != null && !override.trim().isEmpty()) return Paths.get(override.trim());
+        return os().defaultHostsFile();
+    }
+
+    static Path modeFile() {
+        return userDir().resolve("mode.txt");
+    }
+
+    static Path pendingFile() {
+        return userDir().resolve("pending-link.json");
+    }
+
+    static Path linkFile() {
+        return agentDir().resolve("agent-link.json");
+    }
+
+    static boolean modeFileExists() {
+        return Files.exists(modeFile());
+    }
+
+    static String readMode() {
+        try {
+            return modeFileExists() ? new String(Files.readAllBytes(modeFile()), StandardCharsets.UTF_8).trim() : "";
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    static void writeMode(String mode) {
+        try {
+            Files.createDirectories(userDir());
+            Files.write(modeFile(), mode.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            System.out.println("Could not save the role: " + e);
+        }
+    }
+
+    static String computerName() {
+        return os().computerName();
+    }
+
+    /** Stays the same across sign ins, so the admin keeps this computer's rules. */
+    static String deviceId() throws IOException {
+        Path file = userDir().resolve("device-id.txt");
+        if (Files.exists(file)) {
+            String id = new String(Files.readAllBytes(file), StandardCharsets.UTF_8).trim();
+            if (!id.isEmpty()) return id;
+        }
+        String id = "pc-" + CurboxAdmin.randomHex(12);
+        Files.createDirectories(userDir());
+        Files.write(file, id.getBytes(StandardCharsets.UTF_8));
+        return id;
+    }
+
+    static String lastAddress() {
+        try {
+            Path file = userDir().resolve("last-address.txt");
+            return Files.exists(file) ? new String(Files.readAllBytes(file), StandardCharsets.UTF_8).trim() : "";
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    static void writeAtomic(Path file, String text) throws IOException {
+        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+        Files.write(tmp, text.getBytes(StandardCharsets.UTF_8));
+        Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    /**
+     * "192.168.1.5" or "192.168.1.5:8787" becomes "http://192.168.1.5:8787": a computer on the WiFi.
+     * A domain such as "mbsi.example.uz" is a server on the internet and becomes "https://mbsi.example.uz".
+     * "" when unusable.
+     */
+    static String normalizeServerUrl(String input) {
+        String text = input.trim();
+        if (text.isEmpty()) return "";
+        boolean hasScheme = text.startsWith("http://") || text.startsWith("https://");
+        try {
+            URI uri = URI.create(hasScheme ? text : "http://" + text);
+            String host = uri.getHost();
+            if (host == null) return "";
+            boolean https = hasScheme ? "https".equals(uri.getScheme()) : !isLocalHost(host);
+            if (uri.getPort() != -1) return (https ? "https" : "http") + "://" + host + ":" + uri.getPort();
+            return https ? "https://" + host : "http://" + host + ":" + DEFAULT_ADMIN_PORT;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** An IP address, "localhost" or a name without dots: the admin computer on the same network. */
+    static boolean isLocalHost(String host) {
+        return host.equalsIgnoreCase("localhost") || !host.contains(".") || host.toLowerCase(Locale.ROOT).endsWith(".local")
+            || host.chars().allMatch(c -> Character.isDigit(c) || c == '.');
+    }
+
+    // ------------------------------------------------------------ http
+
+    static Response httpPost(String url, String json, String token) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(6000);
+            c.setReadTimeout(6000);
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            if (token != null && !token.isEmpty()) c.setRequestProperty("X-Device-Token", token);
+            try (OutputStream os = c.getOutputStream()) {
+                os.write(json.getBytes(StandardCharsets.UTF_8));
+            }
+            return readResponse(c);
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    static Response httpGet(String url, int timeoutMs) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setConnectTimeout(timeoutMs);
+            c.setReadTimeout(timeoutMs);
+            return readResponse(c);
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static Response readResponse(HttpURLConnection c) throws IOException {
+        int code = c.getResponseCode();
+        InputStream in = code >= 200 && code < 300 ? c.getInputStream() : c.getErrorStream();
+        String body = "";
+        if (in != null) {
+            try (InputStream stream = in) {
+                body = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+            }
+        }
+        return new Response(code, body);
+    }
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> parseObject(String text) {
+        try {
+            Object parsed = CurboxAdmin.Json.parse(text);
+            return parsed instanceof Map ? (Map<String, Object>) parsed : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    static List<String> stringList(Object raw) {
+        List<String> out = new ArrayList<>();
+        if (raw instanceof List) {
+            for (Object o : (List<?>) raw) {
+                if (o != null && !String.valueOf(o).trim().isEmpty()) out.add(String.valueOf(o).trim());
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The local pages only answer this computer's own pages: the Host must be the
+     * local address (stops DNS rebinding) and changes need a same origin JSON request
+     * (a website cannot send that without the browser asking us first).
+     */
+    static boolean isLocalRequest(HttpExchange ex, int port) {
+        String host = CurboxAdmin.header(ex, "Host");
+        if (!host.equals("127.0.0.1:" + port) && !host.equals("localhost:" + port)) return false;
+        if (!"POST".equals(ex.getRequestMethod())) return true;
+        String origin = CurboxAdmin.header(ex, "Origin");
+        if (!origin.isEmpty() && !origin.equals("http://127.0.0.1:" + port) && !origin.equals("http://localhost:" + port)) {
+            return false;
+        }
+        return CurboxAdmin.header(ex, "Content-Type").toLowerCase(Locale.ROOT).contains("application/json");
+    }
+
+    static boolean serveCommon(HttpExchange ex, String path) throws IOException {
+        switch (path) {
+            case "/":
+            case "/index.html":
+                CurboxAdmin.serveFile(ex, "user.html", "text/html; charset=utf-8");
+                return true;
+            case "/logo.png":
+                CurboxAdmin.serveFile(ex, "logo.png", "image/png");
+                return true;
+            case "/favicon.ico":
+                CurboxAdmin.serveFile(ex, "favicon.ico", "image/x-icon");
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    static String localUrl(int port) {
+        return "http://127.0.0.1:" + port + "/";
+    }
+
+    // ------------------------------------------------------------ setup (signed in user)
+
+    /** choose, signin, installing, install_failed, done */
+    static volatile String setupStatus = "choose";
+    static volatile String setupNote = "";
+    static HttpServer setupServer;
+
+    /** Opens the Admin or User choice. [note] instead starts at sign in and says why. */
+    static void runSetup(String note) {
+        startSetup(note == null ? "choose" : "signin", note == null ? "" : note, true);
+    }
+
+    static void startSetup(String status, String note, boolean openWindow) {
+        setupStatus = status;
+        setupNote = note;
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), SETUP_PORT), 0);
+            server.createContext("/", PcUser::handleSetup);
+            server.setExecutor(Executors.newCachedThreadPool());
+            server.start();
+            setupServer = server;
+        } catch (BindException e) {
+            System.out.println("Setup is already open.");
+        } catch (IOException e) {
+            System.out.println("Setup failed: " + e);
+            return;
+        }
+        if (openWindow) CurboxAdmin.openWindow(localUrl(SETUP_PORT));
+    }
+
+    static void stopSetup() {
+        HttpServer server = setupServer;
+        setupServer = null;
+        if (server != null) server.stop(0);
+    }
+
+    static void handleSetup(HttpExchange ex) throws IOException {
+        try {
+            if (!isLocalRequest(ex, SETUP_PORT)) {
+                CurboxAdmin.sendJson(ex, 403, CurboxAdmin.error("forbidden"));
+                return;
+            }
+            String path = ex.getRequestURI().getPath();
+            if ("GET".equals(ex.getRequestMethod())) {
+                if (serveCommon(ex, path)) return;
+                if ("/local/state".equals(path)) {
+                    Map<String, Object> out = new LinkedHashMap<>();
+                    out.put("screen", "setup");
+                    out.put("status", setupStatus);
+                    out.put("note", setupNote);
+                    out.put("installed", CurboxAdmin.PACKAGED);
+                    out.put("computerName", computerName());
+                    String last = lastAddress();
+                    // The internet server needs no typing; only another address is shown.
+                    out.put("address", last.equals(normalizeServerUrl(DEFAULT_SERVER_URL)) ? "" : last.replaceFirst("^http://", ""));
+                    out.put("agentUrl", localUrl(AGENT_PORT));
+                    CurboxAdmin.sendJson(ex, 200, out);
+                    return;
+                }
+            } else if ("POST".equals(ex.getRequestMethod())) {
+                switch (path) {
+                    case "/local/choose":
+                        setupChoose(ex);
+                        return;
+                    case "/local/signin":
+                        setupSignIn(ex);
+                        return;
+                    case "/local/install":
+                        setupInstall(ex);
+                        return;
+                    default:
+                        break;
+                }
+            }
+            CurboxAdmin.sendJson(ex, 404, CurboxAdmin.error("not_found"));
+        } catch (IllegalArgumentException e) {
+            CurboxAdmin.sendJson(ex, 400, CurboxAdmin.error("bad_request"));
+        } catch (Exception e) {
+            System.out.println("Setup request failed: " + e);
+            CurboxAdmin.sendJson(ex, 500, CurboxAdmin.error("server_error"));
+        } finally {
+            ex.close();
+        }
+    }
+
+    static void setupChoose(HttpExchange ex) throws IOException {
+        String role = CurboxAdmin.str(CurboxAdmin.readJsonObject(ex), "role");
+        if (MODE_ADMIN.equals(role) && Files.exists(linkFile())) {
+            // A managed computer leaves management with the admin's code first.
+            CurboxAdmin.sendJson(ex, 409, CurboxAdmin.error("managed"));
+            return;
+        }
+        if (MODE_ADMIN.equals(role)) {
+            writeMode(MODE_ADMIN);
+            Map<String, Object> out = CurboxAdmin.ok();
+            // The setup window turns into the admin page; no second window.
+            out.put("next", "http://localhost:" + CurboxAdmin.PORT);
+            CurboxAdmin.sendJson(ex, 200, out);
+            new Thread(() -> {
+                try {
+                    CurboxAdmin.startAdmin(true, false);
+                    Thread.sleep(1500);
+                } catch (Exception e) {
+                    System.out.println("Could not start admin: " + e);
+                }
+                stopSetup();
+            }).start();
+            return;
+        }
+        if (MODE_USER.equals(role)) {
+            setupStatus = "signin";
+            CurboxAdmin.sendJson(ex, 200, CurboxAdmin.ok());
+            return;
+        }
+        throw new IllegalArgumentException("Unknown role");
+    }
+
+    static void setupSignIn(HttpExchange ex) throws IOException {
+        Map<String, Object> body = CurboxAdmin.readJsonObject(ex);
+        String problem = linkWithAdmin(CurboxAdmin.str(body, "address"), CurboxAdmin.str(body, "username"), CurboxAdmin.str(body, "password"));
+        if (!problem.isEmpty()) {
+            CurboxAdmin.sendJson(ex, statusFor(problem), CurboxAdmin.error(problem));
+            return;
+        }
+        setupStatus = "install";
+        CurboxAdmin.sendJson(ex, 200, CurboxAdmin.ok());
+    }
+
+    static int statusFor(String problem) {
+        switch (problem) {
+            case "wrong_login":
+                return 403;
+            case "locked":
+                return 429;
+            case "unreachable":
+                return 502;
+            default:
+                return 400;
+        }
+    }
+
+    /**
+     * Signs in to the admin with a user login and saves the link for the agent install.
+     * Returns "" on success, or the problem: bad_address, missing, unreachable, wrong_login, locked.
+     */
+    static String linkWithAdmin(String address, String usernameInput, String password) throws IOException {
+        String url = normalizeServerUrl(address == null || address.trim().isEmpty() ? DEFAULT_SERVER_URL : address);
+        String username = CurboxAdmin.normalizeUsername(usernameInput);
+        if (url.isEmpty()) return "bad_address";
+        if (username.isEmpty() || password.isEmpty()) return "missing";
+
+        String deviceId = deviceId();
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("username", username);
+        request.put("password", password);
+        request.put("deviceId", deviceId);
+        request.put("deviceName", computerName());
+        request.put("platform", os().platform());
+        request.put("osVersion", os().osVersion());
+
+        Response response;
+        try {
+            response = httpPost(url + "/api/device/login", CurboxAdmin.Json.write(request), null);
+        } catch (IOException e) {
+            return "unreachable";
+        }
+        if (response.code == 403) return "wrong_login";
+        if (response.code == 429) return "locked";
+        Map<String, Object> parsed = response.code == 200 ? parseObject(response.body) : null;
+        String token = parsed == null ? "" : CurboxAdmin.str(parsed, "token");
+        if (token.isEmpty()) return "unreachable";
+
+        Map<String, Object> link = new LinkedHashMap<>();
+        link.put("serverUrl", url);
+        link.put("deviceId", deviceId);
+        link.put("deviceToken", token);
+        link.put("deviceName", computerName());
+        link.put("username", username);
+        link.put("blockedApps", new ArrayList<>());
+        link.put("blockedSites", new ArrayList<>());
+        Files.createDirectories(userDir());
+        writeAtomic(pendingFile(), CurboxAdmin.Json.write(link));
+        Files.write(userDir().resolve("last-address.txt"), url.getBytes(StandardCharsets.UTF_8));
+        return "";
+    }
+
+    static void setupInstall(HttpExchange ex) throws IOException {
+        if (!CurboxAdmin.PACKAGED) {
+            CurboxAdmin.sendJson(ex, 409, CurboxAdmin.error("not_installed"));
+            return;
+        }
+        if (!Files.exists(pendingFile())) {
+            CurboxAdmin.sendJson(ex, 409, CurboxAdmin.error("no_signin"));
+            return;
+        }
+        setupStatus = "installing";
+        CurboxAdmin.sendJson(ex, 200, CurboxAdmin.ok());
+
+        new Thread(() -> {
+            int code = os().runElevated(CurboxAdmin.APP_PATH, "--install-agent", pendingFile().toString());
+            if (code != 0) {
+                System.out.println("Agent install ended with " + code);
+                setupStatus = "install_failed";
+                return;
+            }
+            writeMode(MODE_USER);
+            startTracker();
+            try {
+                Files.deleteIfExists(pendingFile());
+            } catch (IOException ignored) {
+            }
+            setupStatus = "done";
+            try {
+                Thread.sleep(5000); // lets the page read "done" and move to the agent page
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            stopSetup();
+            System.exit(0);
+        }).start();
+    }
+
+    /**
+     * Elevated: saves the link for the agent and registers it as a Windows task that
+     * starts with the computer, then starts it. Returns 0 on success.
+     */
+    static int installAgent(String pendingPath) {
+        try {
+            if (CurboxAdmin.APP_PATH == null) return 2;
+            Map<String, Object> link = parseObject(new String(Files.readAllBytes(Paths.get(pendingPath)), StandardCharsets.UTF_8));
+            if (link == null || CurboxAdmin.str(link, "deviceToken").isEmpty()) return 3;
+
+            Files.createDirectories(agentDir());
+            writeAtomic(linkFile(), CurboxAdmin.Json.write(link));
+
+            return os().installAgentService(CurboxAdmin.APP_PATH, agentDir());
+        } catch (Exception e) {
+            System.out.println("Agent install failed: " + e);
+            return 1;
+        }
+    }
+
+    // ------------------------------------------------------------ usage helper (A3)
+
+    static final long TRACK_SAMPLE_MS = 5_000L;
+    static final long TRACK_IDLE_MS = 120_000L;
+    static final long USAGE_SEND_MS = 5 * 60_000L;
+    static volatile long lastUsageMs = 0L;
+    static volatile int failedSyncs = 0;
+    static volatile boolean hostsOk = true;
+
+    /** Shared by every Windows user on this PC; the agent reads it. */
+    static Path usageDir() {
+        return agentDir().resolve("usage");
+    }
+
+    /**
+     * The usage helper. Windows starts it at sign in for each user, because the SYSTEM agent
+     * cannot see which window is in front. Counts 5 seconds for the program in front,
+     * skips time with no keyboard or mouse use for 2 minutes, and saves once a minute.
+     */
+    static void runTracker() throws IOException, InterruptedException {
+        Files.createDirectories(CurboxAdmin.DATA_DIR);
+        java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(
+            CurboxAdmin.DATA_DIR.resolve("usage-helper.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        if (channel.tryLock() == null) {
+            System.out.println("The usage helper is already running for this user.");
+            channel.close();
+            return;
+        }
+        if (CurboxAdmin.PACKAGED) CurboxAdmin.redirectLogs(CurboxAdmin.DATA_DIR, "curbox-usage.log");
+        String user = System.getProperty("user.name", "user").toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9._-]", "_");
+        Path out = usageDir().resolve(user + ".json");
+        Map<String, Map<String, Long>> days = readUsageFile(out);
+        System.out.println("Usage helper running. Saving to " + out);
+        long lastSave = System.currentTimeMillis();
+        while (true) {
+            Process p = os().frontWindowReader()
+                .redirectErrorStream(true)
+                .start();
+            Thread stopReader = new Thread(p::destroyForcibly);
+            Runtime.getRuntime().addShutdownHook(stopReader);
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                new java.io.InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    String[] parts = line.trim().split("\\|", -1);
+                    if (parts.length != 3) continue;
+                    long idle;
+                    try {
+                        idle = Long.parseLong(parts[1]);
+                    } catch (NumberFormatException e) {
+                        continue;
+                    }
+                    String program = parts[2].trim();
+                    if (!program.isEmpty() && idle < TRACK_IDLE_MS) {
+                        String exe = os().usageKey(program);
+                        if (!os().idleFrontPrograms().contains(exe)) {
+                            days.computeIfAbsent(LocalDate.now().toString(), k -> new java.util.TreeMap<>())
+                                .merge(exe, TRACK_SAMPLE_MS, Long::sum);
+                        }
+                    }
+                    long now = System.currentTimeMillis();
+                    if (now - lastSave >= 60_000L) {
+                        lastSave = now;
+                        saveUsageFile(out, user, days);
+                    }
+                }
+            }
+            Runtime.getRuntime().removeShutdownHook(stopReader);
+            saveUsageFile(out, user, days);
+            System.out.println("The front window reader stopped; starting it again in 30 seconds.");
+            Thread.sleep(30_000L);
+        }
+    }
+
+    static Map<String, Map<String, Long>> readUsageFile(Path file) {
+        Map<String, Map<String, Long>> days = new java.util.TreeMap<>();
+        Map<String, Object> root = null;
+        try {
+            if (Files.exists(file)) root = parseObject(new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            System.out.println("Could not read " + file + ": " + e);
+        }
+        Object raw = root == null ? null : root.get("days");
+        if (raw instanceof Map) {
+            for (Map.Entry<?, ?> day : ((Map<?, ?>) raw).entrySet()) {
+                if (!(day.getValue() instanceof Map)) continue;
+                Map<String, Long> apps = new java.util.TreeMap<>();
+                for (Map.Entry<?, ?> app : ((Map<?, ?>) day.getValue()).entrySet()) {
+                    if (app.getValue() instanceof Number) apps.put(String.valueOf(app.getKey()), ((Number) app.getValue()).longValue());
+                }
+                days.put(String.valueOf(day.getKey()), apps);
+            }
+        }
+        return days;
+    }
+
+    /** Keeps three days; the agent only sends today and yesterday. */
+    static void saveUsageFile(Path file, String user, Map<String, Map<String, Long>> days) {
+        String oldest = LocalDate.now().minusDays(2).toString();
+        days.keySet().removeIf(date -> date.compareTo(oldest) < 0);
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("user", user);
+        root.put("days", days);
+        try {
+            Files.createDirectories(file.getParent());
+            writeAtomic(file, CurboxAdmin.Json.write(root));
+        } catch (IOException e) {
+            System.out.println("Could not save usage: " + e);
+        }
+    }
+
+    /**
+     * Today and yesterday for the sync body, summed over every Windows user's file, or
+     * null when no helper has written anything (the panel then says usage is not available).
+     */
+    static List<Object> collectUsage() {
+        Path dir = usageDir();
+        if (!Files.isDirectory(dir)) return null;
+        LocalDate today = LocalDate.now();
+        Map<String, Map<String, Long>> sums = new LinkedHashMap<>();
+        boolean any = false;
+        try (java.util.stream.Stream<Path> files = Files.list(dir)) {
+            for (Path file : (Iterable<Path>) files.filter(f -> f.toString().endsWith(".json"))::iterator) {
+                any = true;
+                Map<String, Map<String, Long>> days = readUsageFile(file);
+                for (int ago = 0; ago <= 1; ago++) {
+                    String date = today.minusDays(ago).toString();
+                    Map<String, Long> apps = days.get(date);
+                    if (apps == null) continue;
+                    Map<String, Long> sum = sums.computeIfAbsent(date, k -> new LinkedHashMap<>());
+                    apps.forEach((exe, ms) -> sum.merge(exe, ms, Long::sum));
+                }
+            }
+        } catch (IOException e) {
+            System.out.println("Could not read usage: " + e);
+            return null;
+        }
+        if (!any) return null;
+        List<Object> out = new ArrayList<>();
+        for (int ago = 0; ago <= 1; ago++) {
+            String date = today.minusDays(ago).toString();
+            // A day the helper did not run is unknown, not zero, so it is not sent.
+            Map<String, Long> apps = sums.get(date);
+            if (apps == null) continue;
+            List<Object> list = new ArrayList<>();
+            long total = 0;
+            for (Map.Entry<String, Long> e : apps.entrySet()) {
+                Map<String, Object> app = new LinkedHashMap<>();
+                app.put("p", e.getKey());
+                app.put("ms", e.getValue());
+                list.add(app);
+                total += e.getValue();
+            }
+            Map<String, Object> day = new LinkedHashMap<>();
+            day.put("date", date);
+            // Only the program in front is counted, so the programs never overlap.
+            day.put("totalMs", total);
+            day.put("apps", list);
+            out.add(day);
+        }
+        return out;
+    }
+
+    /**
+     * Run by the agent (SYSTEM) at start: makes the shared usage folder writable for
+     * Windows users and starts the helper at every sign in. Only for the installed app.
+     */
+    static void setUpUsageHelper() {
+        if (!CurboxAdmin.PACKAGED) return;
+        try {
+            Files.createDirectories(usageDir());
+        } catch (IOException e) {
+            System.out.println("Could not create " + usageDir() + ": " + e);
+            return;
+        }
+        os().setUpUsageHelper(CurboxAdmin.APP_PATH, usageDir());
+    }
+
+    /** Starts the helper in this user's session now, instead of at the next sign in. */
+    static void startTracker() {
+        if (!CurboxAdmin.PACKAGED) return;
+        try {
+            new ProcessBuilder(CurboxAdmin.APP_PATH, "--tracker").start();
+        } catch (IOException e) {
+            System.out.println("Could not start the usage helper: " + e);
+        }
+    }
+
+    /** Desktop shortcut on a managed PC: show the agent's status, or sign in again if needed. */
+    static void openUserWindow() {
+        startTracker();
+        Map<String, Object> state = agentState();
+        if (state == null) {
+            os().startAgentService();
+            for (int i = 0; i < 10 && state == null; i++) {
+                try {
+                    Thread.sleep(700);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                state = agentState();
+            }
+        }
+        if (state == null) {
+            runSetup("Protection is not running on this computer. Sign in again to turn it back on.");
+            return;
+        }
+        if (!Boolean.TRUE.equals(state.get("linked"))) {
+            runSetup("This computer is not linked to an admin. Sign in to link it.");
+            return;
+        }
+        CurboxAdmin.openWindow(localUrl(AGENT_PORT));
+    }
+
+    /**
+     * "Leave management" on the status page: the admin's computer checks the six digit
+     * code. Only its yes lifts the blocks; offline, nothing changes.
+     */
+    static void agentRelease(HttpExchange ex) throws IOException {
+        String code = CurboxAdmin.str(CurboxAdmin.readJsonObject(ex), "code").trim();
+        if (!code.matches("[0-9]{6}")) throw new IllegalArgumentException();
+        Map<String, Object> current;
+        synchronized (AGENT_LOCK) {
+            current = link;
+        }
+        if (current == null) {
+            CurboxAdmin.sendJson(ex, 409, CurboxAdmin.error("not_linked"));
+            return;
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", code);
+        Response r;
+        try {
+            r = httpPost(CurboxAdmin.str(current, "serverUrl") + "/api/device/release",
+                CurboxAdmin.Json.write(body), CurboxAdmin.str(current, "deviceToken"));
+        } catch (IOException e) {
+            CurboxAdmin.sendJson(ex, 503, CurboxAdmin.error("offline"));
+            return;
+        }
+        if (r.code == 200 || r.code == 401) {
+            synchronized (AGENT_LOCK) {
+                link = null;
+            }
+            Files.deleteIfExists(linkFile());
+            applyRules();
+            syncState = "removed";
+            System.out.println("Released with the admin's code; blocks lifted.");
+            CurboxAdmin.sendJson(ex, 200, CurboxAdmin.ok());
+            return;
+        }
+        // Wrong code, lock or no code set: pass the server's answer on.
+        Map<String, Object> answer = parseObject(r.body);
+        CurboxAdmin.sendJson(ex, r.code, answer == null ? CurboxAdmin.error("failed") : answer);
+    }
+
+    static Map<String, Object> agentState() {
+        try {
+            Response r = httpGet(localUrl(AGENT_PORT) + "local/state", 2000);
+            return r.code == 200 ? parseObject(r.body) : null;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    // ------------------------------------------------------------ agent (SYSTEM)
+
+    static final Object AGENT_LOCK = new Object();
+    static Map<String, Object> link;
+    /** starting, connected, offline, removed, not_linked */
+    static volatile String syncState = "starting";
+    static volatile long lastSyncMs = 0L;
+    static volatile long lastProgramsMs = 0L;
+    static volatile List<Map<String, Object>> programs = new ArrayList<>();
+    static volatile Set<String> blockedExes = new LinkedHashSet<>();
+    static final Map<String, Long> lastClosed = new ConcurrentHashMap<>();
+
+    static void runAgent() throws IOException {
+        Files.createDirectories(agentDir());
+        if (CurboxAdmin.PACKAGED) CurboxAdmin.redirectLogs(agentDir(), "curbox-agent.log");
+        HttpServer server;
+        try {
+            server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), AGENT_PORT), 0);
+        } catch (BindException e) {
+            System.out.println("The agent is already running.");
+            return;
+        }
+        server.createContext("/", PcUser::handleAgent);
+        server.setExecutor(Executors.newCachedThreadPool());
+        server.start();
+
+        synchronized (AGENT_LOCK) {
+            link = readLink();
+        }
+        syncState = link == null ? "not_linked" : "starting";
+        safely("apply rules", PcUser::applyRules);
+        safely("usage helper setup", PcUser::setUpUsageHelper);
+
+        ScheduledExecutorService timer = Executors.newScheduledThreadPool(2);
+        // A thrown error would silently stop a scheduled task, so each run is guarded.
+        timer.scheduleWithFixedDelay(() -> safely("sync", PcUser::sync), 0, SYNC_MS, TimeUnit.MILLISECONDS);
+        timer.scheduleWithFixedDelay(() -> safely("enforce", PcUser::enforce), 1000, ENFORCE_MS, TimeUnit.MILLISECONDS);
+        timer.scheduleWithFixedDelay(() -> safely("schedules", PcUser::applyRules), 30, 30, TimeUnit.SECONDS);
+        System.out.println("Agent running. Linked: " + (link != null) + ". Hosts: " + hostsFile());
+    }
+
+    interface Step {
+        void run() throws Exception;
+    }
+
+    static void safely(String name, Step step) {
+        try {
+            step.run();
+        } catch (Throwable t) {
+            System.out.println("Agent " + name + " failed: " + t);
+        }
+    }
+
+    static Map<String, Object> readLink() {
+        try {
+            return Files.exists(linkFile())
+                ? parseObject(new String(Files.readAllBytes(linkFile()), StandardCharsets.UTF_8))
+                : null;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    static void sync() throws IOException {
+        Map<String, Object> current;
+        synchronized (AGENT_LOCK) {
+            current = link;
+        }
+        if (current == null) {
+            if (!"removed".equals(syncState)) syncState = "not_linked";
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        boolean sendPrograms = now - lastProgramsMs >= PROGRAMS_MS;
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("deviceName", computerName());
+        body.put("appVersion", APP_VERSION);
+        body.put("platform", os().platform());
+        body.put("osVersion", os().osVersion());
+        // Tells the admin which rules this computer has.
+        body.put("policyVersion", CurboxAdmin.num(current, "policyVersion"));
+        if (sendPrograms) {
+            programs = scanPrograms();
+            body.put("apps", programs);
+        }
+        if (sendPrograms) {
+            Map<String, Object> protection = new LinkedHashMap<>();
+            protection.put("agent", true);
+            protection.put("usageHelper", collectUsage() != null);
+            protection.put("hostsFile", hostsOk);
+            body.put("protection", protection);
+        }
+        if (failedSyncs > 0) body.put("failedSyncs", failedSyncs);
+        boolean sendUsage = now - lastUsageMs >= USAGE_SEND_MS;
+        if (sendUsage) {
+            List<Object> usage = collectUsage();
+            if (usage != null) body.put("usage", usage);
+        }
+
+        Response r;
+        try {
+            r = httpPost(CurboxAdmin.str(current, "serverUrl") + "/api/device/sync",
+                CurboxAdmin.Json.write(body), CurboxAdmin.str(current, "deviceToken"));
+        } catch (IOException e) {
+            // The admin computer is off or out of reach. The last rules keep working.
+            syncState = "offline";
+            failedSyncs++;
+            return;
+        }
+        if (r.code == 401) {
+            // The admin removed this computer, which lifts its blocks.
+            synchronized (AGENT_LOCK) {
+                link = null;
+            }
+            Files.deleteIfExists(linkFile());
+            applyRules();
+            syncState = "removed";
+            System.out.println("Removed by the admin; blocks lifted.");
+            return;
+        }
+        Map<String, Object> parsed = r.code == 200 ? parseObject(r.body) : null;
+        if (parsed == null) {
+            syncState = "offline";
+            return;
+        }
+        if (sendPrograms) lastProgramsMs = now;
+        failedSyncs = 0;
+        // Not approved yet: the server sends no rules, and the page says why.
+        boolean pending = Boolean.TRUE.equals(parsed.get("pending"));
+        if (sendUsage) lastUsageMs = now;
+
+        List<String> apps = stringList(parsed.get("blockedApps"));
+        List<String> sites = stringList(parsed.get("blockedSites"));
+        Map<String, Object> rules = new LinkedHashMap<>();
+        rules.put("blockedApps", apps);
+        rules.put("blockedSites", sites);
+        rules.put("dailyLimitMinutes", CurboxAdmin.num(parsed, "dailyLimitMinutes"));
+        rules.put("schedules", parsed.get("schedules") instanceof List ? parsed.get("schedules") : new ArrayList<>());
+        rules.put("policyVersion", CurboxAdmin.num(parsed, "policyVersion"));
+        boolean changed = false;
+        synchronized (AGENT_LOCK) {
+            if (link == null) return;
+            for (Map.Entry<String, Object> e : rules.entrySet()) {
+                if (!CurboxAdmin.sameJson(e.getValue(), link.get(e.getKey()))) {
+                    link.put(e.getKey(), e.getValue());
+                    changed = true;
+                }
+            }
+            if (changed) writeAtomic(linkFile(), CurboxAdmin.Json.write(link));
+        }
+        if (changed) {
+            applyRules();
+            System.out.println("New rules: " + apps.size() + " programs, " + sites.size() + " websites, "
+                + ((List<?>) rules.get("schedules")).size() + " schedules, limit " + rules.get("dailyLimitMinutes") + " min.");
+        }
+        lastSyncMs = now;
+        syncState = pending ? "pending" : "connected";
+    }
+
+    /** Sites last written to the hosts file; null until the first write after start. */
+    static List<String> hostsSites = null;
+    static volatile String limitState = "none";
+    static volatile List<String> activeScheduleNames = new ArrayList<>();
+
+    /**
+     * Base blocks plus the schedules active right now; at the daily limit, or in a
+     * "block all" schedule, every program from the Start menu too. Runs after each rule
+     * change and every 30 seconds, so schedules start and end on time.
+     */
+    static synchronized void applyRules() throws IOException {
+        List<String> apps;
+        List<String> sites;
+        long limit;
+        List<?> schedules;
+        synchronized (AGENT_LOCK) {
+            apps = link == null ? new ArrayList<>() : stringList(link.get("blockedApps"));
+            sites = link == null ? new ArrayList<>() : stringList(link.get("blockedSites"));
+            limit = link == null ? 0 : CurboxAdmin.num(link, "dailyLimitMinutes");
+            schedules = link != null && link.get("schedules") instanceof List ? (List<?>) link.get("schedules") : new ArrayList<>();
+        }
+        Set<String> appSet = new LinkedHashSet<>(apps);
+        Set<String> siteSet = new LinkedHashSet<>(sites);
+        boolean blockAll = false;
+        List<String> active = new ArrayList<>();
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        for (Object o : schedules) {
+            if (!(o instanceof Map) || !scheduleActive((Map<?, ?>) o, now)) continue;
+            Map<?, ?> schedule = (Map<?, ?>) o;
+            active.add(String.valueOf(schedule.get("name")));
+            appSet.addAll(stringList(schedule.get("blockApps")));
+            siteSet.addAll(stringList(schedule.get("blockSites")));
+            if (Boolean.TRUE.equals(schedule.get("blockAllApps"))) blockAll = true;
+        }
+        activeScheduleNames = active;
+        if (limit > 0) {
+            Long used = usedTodayMs();
+            if (used == null) {
+                // Without the usage helper there is nothing to measure, so the limit cannot apply.
+                limitState = "no_usage";
+            } else if (used >= limit * 60_000L) {
+                limitState = "reached";
+                blockAll = true;
+            } else {
+                limitState = "ok";
+            }
+        } else {
+            limitState = "none";
+        }
+        if (blockAll) {
+            for (Map<String, Object> program : programs) appSet.add(String.valueOf(program.get("p")));
+        }
+
+        Set<String> exes = new LinkedHashSet<>();
+        for (String app : appSet) {
+            String exe = os().blockKey(app);
+            if (!os().essential().contains(exe)) exes.add(exe);
+        }
+        blockedExes = exes;
+        List<String> siteList = new ArrayList<>(siteSet);
+        if (!siteList.equals(hostsSites)) {
+            try {
+                writeHosts(siteList);
+                hostsOk = true;
+            } catch (IOException e) {
+                hostsOk = false;
+                throw e;
+            }
+            hostsSites = siteList;
+        }
+    }
+
+    /** Days 1 (Monday) to 7; an end before the start means the schedule runs past midnight. */
+    static boolean scheduleActive(Map<?, ?> schedule, java.time.LocalDateTime at) {
+        if (Boolean.FALSE.equals(schedule.get("enabled"))) return false;
+        Set<Integer> days = new LinkedHashSet<>();
+        if (schedule.get("days") instanceof List) {
+            for (Object d : (List<?>) schedule.get("days")) if (d instanceof Number) days.add(((Number) d).intValue());
+        }
+        int start = minuteOfDay(String.valueOf(schedule.get("start")));
+        int end = minuteOfDay(String.valueOf(schedule.get("end")));
+        if (start < 0 || end < 0 || start == end) return false;
+        int day = at.getDayOfWeek().getValue();
+        int previous = day == 1 ? 7 : day - 1;
+        int minute = at.getHour() * 60 + at.getMinute();
+        if (start < end) return days.contains(day) && minute >= start && minute < end;
+        return (days.contains(day) && minute >= start) || (days.contains(previous) && minute < end);
+    }
+
+    static int minuteOfDay(String hhmm) {
+        if (!CurboxAdmin.HHMM.matcher(hhmm).matches()) return -1;
+        return Integer.parseInt(hhmm.substring(0, 2)) * 60 + Integer.parseInt(hhmm.substring(3));
+    }
+
+    /** Use measured on this computer today, or null when no usage helper has written anything. */
+    static Long usedTodayMs() {
+        List<Object> usage = collectUsage();
+        if (usage == null) return null;
+        String today = LocalDate.now().toString();
+        for (Object o : usage) {
+            Map<?, ?> day = (Map<?, ?>) o;
+            if (today.equals(day.get("date")) && day.get("totalMs") instanceof Number) return ((Number) day.get("totalMs")).longValue();
+        }
+        return 0L;
+    }
+
+    /** Closes running blocked programs. Runs every two seconds. */
+    static void enforce() {
+        Set<String> blocked = blockedExes;
+        if (blocked.isEmpty()) return;
+        long self = ProcessHandle.current().pid();
+        long now = System.currentTimeMillis();
+        ProcessHandle.allProcesses().forEach(process -> {
+            try {
+                if (process.pid() == self) return;
+                String exe = os().processKey(process);
+                if (exe == null || !blocked.contains(exe) || os().essential().contains(exe)) return;
+                if (DRY_RUN) {
+                    Long previous = lastClosed.put(exe, now);
+                    if (previous == null || now - previous > 30_000L) System.out.println("Dry run: would close " + exe);
+                    return;
+                }
+                if (process.destroyForcibly()) {
+                    Long previous = lastClosed.put(exe, now);
+                    if (previous == null || now - previous > 30_000L) System.out.println("Closed blocked program " + exe);
+                }
+            } catch (Exception ignored) {
+                // Some system processes cannot be read; they are never blocked anyway.
+            }
+        });
+    }
+
+    /**
+     * Rewrites only the marked Curbox part of the hosts file. A name goes in only if it
+     * looks like a plain domain, so admin text can never add other lines to the file.
+     */
+    static void writeHosts(List<String> sites) throws IOException {
+        Path hosts = hostsFile();
+        String original = Files.exists(hosts) ? new String(Files.readAllBytes(hosts), StandardCharsets.ISO_8859_1) : "";
+        String updated = hostsText(original, sites, os().hostsNewline());
+        if (updated.equals(original)) return;
+        String override = System.getenv("CURBOX_HOSTS_FILE");
+        if (DRY_RUN && (override == null || override.trim().isEmpty())) {
+            System.out.println("Dry run: would update " + hosts + " for " + sites.size() + " websites.");
+            return;
+        }
+        Files.write(hosts, updated.getBytes(StandardCharsets.ISO_8859_1));
+        if (!DRY_RUN) os().flushDns();
+        System.out.println("Hosts file updated for " + sites.size() + " websites.");
+    }
+
+    /** The hosts file text with MBSI's marked part replaced by these sites (none: removed). */
+    static String hostsText(String original, List<String> sites, String nl) {
+        String kept = removeHostsSection(original).replaceAll("[\\r\\n]+$", "");
+
+        Set<String> names = new LinkedHashSet<>();
+        for (String site : sites) {
+            String domain = site.trim().toLowerCase(Locale.ROOT);
+            // Paths like youtube.com/shorts cannot be blocked for a whole computer.
+            if (!domain.matches("[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+")) continue;
+            String bare = domain.startsWith("www.") ? domain.substring(4) : domain;
+            names.add(bare);
+            names.add("www." + bare);
+            names.add("m." + bare);
+        }
+
+        StringBuilder sb = new StringBuilder(kept);
+        if (!names.isEmpty()) {
+            sb.append(nl).append(nl).append(HOSTS_START).append(nl);
+            for (String name : names) sb.append("0.0.0.0 ").append(name).append(nl);
+            sb.append(HOSTS_END);
+        }
+        sb.append(nl);
+        return sb.toString();
+    }
+
+    static String removeHostsSection(String text) {
+        int start = text.indexOf(HOSTS_START);
+        if (start < 0) return text;
+        int end = text.indexOf(HOSTS_END, start);
+        String after = end < 0 ? "" : text.substring(end + HOSTS_END.length());
+        return text.substring(0, start) + after.replaceFirst("^\\r?\\n", "");
+    }
+
+    /** Programs people can start here, as [{"p": "telegram.exe", "l": "Telegram"}]; the last list if the scan fails. */
+    static List<Map<String, Object>> scanPrograms() {
+        List<Map<String, Object>> found = os().scanPrograms(agentDir());
+        return found == null ? programs : found;
+    }
+
+    /** {key: label} as the sorted list the server expects. */
+    static List<Map<String, Object>> programList(Map<String, String> byKey) {
+        List<Map<String, Object>> list = new ArrayList<>();
+        byKey.forEach((key, label) -> {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("p", key);
+            entry.put("l", label);
+            list.add(entry);
+        });
+        list.sort((a, b) -> String.valueOf(a.get("l")).compareToIgnoreCase(String.valueOf(b.get("l"))));
+        return list;
+    }
+
+    static void handleAgent(HttpExchange ex) throws IOException {
+        try {
+            if (!isLocalRequest(ex, AGENT_PORT)) {
+                CurboxAdmin.sendJson(ex, 403, CurboxAdmin.error("forbidden"));
+                return;
+            }
+            String path = ex.getRequestURI().getPath();
+            if ("POST".equals(ex.getRequestMethod())) {
+                if ("/local/release".equals(path)) {
+                    agentRelease(ex);
+                } else {
+                    CurboxAdmin.sendJson(ex, 404, CurboxAdmin.error("not_found"));
+                }
+                return;
+            }
+            if (!"GET".equals(ex.getRequestMethod())) {
+                CurboxAdmin.sendJson(ex, 405, CurboxAdmin.error("method_not_allowed"));
+                return;
+            }
+            if (serveCommon(ex, path)) return;
+            if (!"/local/state".equals(path)) {
+                CurboxAdmin.sendJson(ex, 404, CurboxAdmin.error("not_found"));
+                return;
+            }
+            Map<String, Object> current;
+            synchronized (AGENT_LOCK) {
+                current = link == null ? null : new LinkedHashMap<>(link);
+            }
+            Map<String, String> labels = new LinkedHashMap<>();
+            for (Map<String, Object> program : programs) {
+                labels.put(String.valueOf(program.get("p")), String.valueOf(program.get("l")));
+            }
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("screen", "agent");
+            out.put("linked", current != null);
+            out.put("state", syncState);
+            out.put("lastSyncMs", lastSyncMs);
+            out.put("computerName", computerName());
+            if (current != null) {
+                out.put("username", CurboxAdmin.str(current, "username"));
+                out.put("server", CurboxAdmin.str(current, "serverUrl").replaceFirst("^http://", ""));
+                List<Object> blockedPrograms = new ArrayList<>();
+                for (String exe : blockedExes) blockedPrograms.add(labels.getOrDefault(exe, exe));
+                out.put("blockedPrograms", blockedPrograms);
+                out.put("blockedSites", stringList(current.get("blockedSites")));
+            }
+            CurboxAdmin.sendJson(ex, 200, out);
+        } catch (IllegalArgumentException e) {
+            CurboxAdmin.sendJson(ex, 400, CurboxAdmin.error("bad_request"));
+        } catch (Exception e) {
+            System.out.println("Agent page failed: " + e);
+            CurboxAdmin.sendJson(ex, 500, CurboxAdmin.error("server_error"));
+        } finally {
+            ex.close();
+        }
+    }
+}

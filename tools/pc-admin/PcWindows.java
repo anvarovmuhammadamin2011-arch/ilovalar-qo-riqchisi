@@ -1,0 +1,256 @@
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+
+/** Windows parts of the computer agent: Task Scheduler, the hosts file, Start menu programs. */
+final class PcWindows implements PcOs {
+
+    static final PcWindows INSTANCE = new PcWindows();
+
+    static final String TASK_NAME = "Curbox for PC Agent";
+    static final String RUN_KEY = "HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+    static final String RUN_VALUE = "Curbox for PC usage";
+
+    /** Never closed, even when an admin blocks them: Windows needs them, or Curbox does. */
+    static final Set<String> ESSENTIAL = Set.of(
+        "system", "registry", "smss.exe", "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe",
+        "lsass.exe", "svchost.exe", "dwm.exe", "explorer.exe", "sihost.exe", "taskhostw.exe", "ctfmon.exe",
+        "fontdrvhost.exe", "runtimebroker.exe", "searchhost.exe", "searchapp.exe",
+        "startmenuexperiencehost.exe", "shellexperiencehost.exe", "textinputhost.exe", "lockapp.exe",
+        "logonui.exe", "conhost.exe", "taskmgr.exe", "curbox for pc.exe", "java.exe", "javaw.exe",
+        "powershell.exe", "cmd.exe", "schtasks.exe"
+    );
+
+    /** The lock screen and sign in screen are in front while nobody uses the PC. */
+    static final Set<String> TRACK_SKIP = Set.of("lockapp.exe", "logonui.exe", "idle.exe");
+
+    /**
+     * Prints "pid|idle ms|process name" every 5 seconds: the program in front and how long
+     * since the last key press or mouse move. Plain Windows calls, no extra download.
+     */
+    static final String TRACKER_SCRIPT = String.join("\n",
+        "$ErrorActionPreference = 'Stop'", // a closed pipe (helper gone) ends this loop
+        "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
+        "Add-Type -TypeDefinition @'",
+        "using System;",
+        "using System.Runtime.InteropServices;",
+        "public static class CurboxFront {",
+        "  [StructLayout(LayoutKind.Sequential)] public struct LastInput { public uint Size; public uint Time; }",
+        "  [DllImport(\"user32.dll\")] static extern IntPtr GetForegroundWindow();",
+        "  [DllImport(\"user32.dll\")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);",
+        "  [DllImport(\"user32.dll\")] static extern bool GetLastInputInfo(ref LastInput info);",
+        "  public static uint Pid() { uint pid = 0; IntPtr w = GetForegroundWindow(); if (w != IntPtr.Zero) GetWindowThreadProcessId(w, out pid); return pid; }",
+        "  public static uint IdleMs() { LastInput i = new LastInput(); i.Size = (uint)Marshal.SizeOf(i); if (!GetLastInputInfo(ref i)) return 0; return unchecked((uint)Environment.TickCount - i.Time); }",
+        "}",
+        "'@",
+        "while ($true) {",
+        "  $id = [CurboxFront]::Pid(); $name = ''",
+        "  if ($id -gt 0) { try { $name = [Diagnostics.Process]::GetProcessById([int]$id).ProcessName } catch { } }",
+        "  [Console]::Out.WriteLine(\"$id|$([CurboxFront]::IdleMs())|$name\"); [Console]::Out.Flush()",
+        "  Start-Sleep -Seconds 5",
+        "}");
+
+    private PcWindows() {
+    }
+
+    @Override
+    public String platform() {
+        return "windows";
+    }
+
+    @Override
+    public String osVersion() {
+        return CurboxAdmin.limit(System.getProperty("os.name", "Windows"), 40);
+    }
+
+    @Override
+    public String computerName() {
+        String name = System.getenv("COMPUTERNAME");
+        return name == null || name.trim().isEmpty() ? "Computer" : name.trim();
+    }
+
+    @Override
+    public Path defaultAgentDir() {
+        String programData = System.getenv("ProgramData");
+        return programData == null ? CurboxAdmin.DATA_DIR : Paths.get(programData, CurboxAdmin.APP_NAME);
+    }
+
+    @Override
+    public Path defaultHostsFile() {
+        String root = System.getenv("SystemRoot");
+        return Paths.get(root == null ? "C:\\Windows" : root, "System32", "drivers", "etc", "hosts");
+    }
+
+    @Override
+    public String hostsNewline() {
+        return "\r\n";
+    }
+
+    @Override
+    public void flushDns() {
+        CurboxAdmin.runQuietly("ipconfig", "/flushdns");
+    }
+
+    @Override
+    public Set<String> essential() {
+        return ESSENTIAL;
+    }
+
+    @Override
+    public String blockKey(String app) {
+        String exe = app.toLowerCase(Locale.ROOT);
+        exe = exe.substring(Math.max(exe.lastIndexOf('\\'), exe.lastIndexOf('/')) + 1);
+        return exe.endsWith(".exe") ? exe : exe + ".exe";
+    }
+
+    @Override
+    public String processKey(ProcessHandle process) {
+        Optional<String> command = process.info().command();
+        if (!command.isPresent()) return null;
+        return Paths.get(command.get()).getFileName().toString().toLowerCase(Locale.ROOT);
+    }
+
+    /** Programs in every user's Start menu, as [{"p": "telegram.exe", "l": "Telegram"}]. */
+    @Override
+    public List<Map<String, Object>> scanPrograms(Path workDir) {
+        String script = String.join("\n",
+            "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
+            "$sh = New-Object -ComObject WScript.Shell",
+            "$roots = @(Join-Path $env:ProgramData 'Microsoft\\Windows\\Start Menu\\Programs')",
+            "Get-ChildItem (Join-Path $env:SystemDrive 'Users') -Directory -ErrorAction SilentlyContinue | ForEach-Object {",
+            "  $roots += Join-Path $_.FullName 'AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs' }",
+            "Get-ChildItem -Path $roots -Recurse -Filter *.lnk -ErrorAction SilentlyContinue | ForEach-Object {",
+            "  try { $t = $sh.CreateShortcut($_.FullName).TargetPath } catch { $t = '' }",
+            "  if ($t -and $t.ToLower().EndsWith('.exe')) { $_.BaseName + '|' + [IO.Path]::GetFileName($t) } }");
+        String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
+        Path out = workDir.resolve("programs.txt");
+        try {
+            Process p = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive",
+                "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded)
+                .redirectErrorStream(true)
+                .redirectOutput(out.toFile())
+                .start();
+            if (!p.waitFor(90, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                return null;
+            }
+            Map<String, String> byExe = new LinkedHashMap<>();
+            for (String line : Files.readAllLines(out, StandardCharsets.UTF_8)) {
+                int bar = line.lastIndexOf('|');
+                if (bar <= 0) continue;
+                String name = line.substring(0, bar).replace("\uFEFF", "").trim();
+                String exe = line.substring(bar + 1).trim().toLowerCase(Locale.ROOT);
+                if (name.toLowerCase(Locale.ROOT).contains("uninstall") || exe.startsWith("unins")) continue;
+                if (exe.isEmpty() || ESSENTIAL.contains(exe)) continue;
+                byExe.putIfAbsent(exe, name);
+            }
+            return PcUser.programList(byExe);
+        } catch (Exception e) {
+            System.out.println("Program scan failed: " + e);
+            return null;
+        }
+    }
+
+    /** Runs this app again with admin rights. Windows shows its permission prompt; a "No" returns non zero. */
+    @Override
+    public int runElevated(String exe, String flag, String argument) {
+        String script = "$p = Start-Process -FilePath '" + exe.replace("'", "''") + "'"
+            + " -ArgumentList '" + flag + "', '\"" + argument.replace("'", "''") + "\"'"
+            + " -Verb RunAs -Wait -PassThru; exit $p.ExitCode";
+        return CurboxAdmin.runQuietly("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script);
+    }
+
+    /** Registers the agent as a Windows task that runs as SYSTEM at start up, then starts it. */
+    @Override
+    public int installAgentService(String appPath, Path agentDir) {
+        try {
+            // Task Scheduler reads UTF-16 little endian with a byte order mark.
+            Path xml = agentDir.resolve("agent-task.xml");
+            byte[] body = taskXml(appPath).getBytes(StandardCharsets.UTF_16LE);
+            byte[] withBom = new byte[body.length + 2];
+            withBom[0] = (byte) 0xFF;
+            withBom[1] = (byte) 0xFE;
+            System.arraycopy(body, 0, withBom, 2, body.length);
+            Files.write(xml, withBom);
+            // Restart a running agent so it reads the new link.
+            CurboxAdmin.runQuietly("schtasks", "/End", "/TN", TASK_NAME);
+            if (CurboxAdmin.runQuietly("schtasks", "/Create", "/TN", TASK_NAME, "/XML", xml.toString(), "/F") != 0) return 4;
+            return CurboxAdmin.runQuietly("schtasks", "/Run", "/TN", TASK_NAME) == 0 ? 0 : 5;
+        } catch (IOException e) {
+            System.out.println("Agent install failed: " + e);
+            return 1;
+        }
+    }
+
+    @Override
+    public void startAgentService() {
+        CurboxAdmin.runQuietly("schtasks", "/Run", "/TN", TASK_NAME);
+    }
+
+    static String taskXml(String exe) {
+        String command = exe.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        return "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n"
+            + "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n"
+            + "  <RegistrationInfo><Description>Curbox for PC: applies the programs and websites blocked by the admin.</Description></RegistrationInfo>\r\n"
+            + "  <Triggers><BootTrigger><Enabled>true</Enabled></BootTrigger></Triggers>\r\n"
+            + "  <Principals><Principal id=\"Author\"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>\r\n"
+            + "  <Settings>\r\n"
+            + "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n"
+            + "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n"
+            + "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n"
+            + "    <AllowHardTerminate>true</AllowHardTerminate>\r\n"
+            + "    <StartWhenAvailable>true</StartWhenAvailable>\r\n"
+            + "    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\r\n"
+            + "    <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>\r\n"
+            + "    <AllowStartOnDemand>true</AllowStartOnDemand>\r\n"
+            + "    <Enabled>true</Enabled>\r\n"
+            + "    <Hidden>false</Hidden>\r\n"
+            + "    <RunOnlyIfIdle>false</RunOnlyIfIdle>\r\n"
+            + "    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\r\n"
+            + "    <Priority>7</Priority>\r\n"
+            + "    <RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>\r\n"
+            + "  </Settings>\r\n"
+            + "  <Actions Context=\"Author\"><Exec><Command>" + command + "</Command><Arguments>--agent</Arguments></Exec></Actions>\r\n"
+            + "</Task>\r\n";
+    }
+
+    /** Makes the shared usage folder writable for Windows users and starts the helper at every sign in. */
+    @Override
+    public void setUpUsageHelper(String appPath, Path usageDir) {
+        // S-1-5-32-545 is the local Users group, whatever the Windows language.
+        CurboxAdmin.runQuietly("icacls", usageDir.toString(), "/grant", "*S-1-5-32-545:(OI)(CI)M");
+        String value = "\"" + appPath + "\" --tracker";
+        String script = "New-ItemProperty -Path '" + RUN_KEY + "' -Name '" + RUN_VALUE + "' -Value '"
+            + value.replace("'", "''") + "' -PropertyType String -Force | Out-Null";
+        String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
+        CurboxAdmin.runQuietly("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded);
+    }
+
+    @Override
+    public ProcessBuilder frontWindowReader() {
+        String encoded = Base64.getEncoder().encodeToString(TRACKER_SCRIPT.getBytes(StandardCharsets.UTF_16LE));
+        return new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive",
+            "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded);
+    }
+
+    @Override
+    public String usageKey(String program) {
+        return program.trim().toLowerCase(Locale.ROOT) + ".exe";
+    }
+
+    @Override
+    public Set<String> idleFrontPrograms() {
+        return TRACK_SKIP;
+    }
+}

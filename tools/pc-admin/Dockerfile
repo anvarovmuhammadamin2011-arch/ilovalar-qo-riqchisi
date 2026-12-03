@@ -2,9 +2,10 @@
 # Build context: tools/pc-admin.
 FROM eclipse-temurin:17-jdk AS build
 WORKDIR /src
-COPY CurboxAdmin.java admin.html user.html logo.png favicon.ico ./
+COPY *.java admin.html user.html logo.png favicon.ico ./
 RUN mkdir -p classes/web \
- && javac --release 17 -encoding UTF-8 -d classes CurboxAdmin.java \
+ && javac --release 17 -encoding UTF-8 -d classes *.java \
+ && java -cp classes PcSelfTest \
  && cp admin.html user.html logo.png favicon.ico classes/web/ \
  && jar --create --file mbsi-server.jar --main-class CurboxAdmin -C classes .
 

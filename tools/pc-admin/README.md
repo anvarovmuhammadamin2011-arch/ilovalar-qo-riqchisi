@@ -8,7 +8,7 @@ phone's apps and block apps and websites on it.
 
 Double click `Start Curbox Admin.bat`. It finds a JDK (`JAVA_HOME`, then
 `%USERPROFILE%\jdks\jdk-*`, then `PATH`), starts the server on port 8787 and opens
-`http://localhost:8787`. Or run `java CurboxAdmin.java` from this folder.
+`http://localhost:8787`. Or, from this folder: `javac -d build/run *.java` then `java -cp build/run CurboxAdmin`.
 
 A new data file starts with the admin account `admin` / `admin123` and one user
 `anvarov` / `anvarov`. Change the admin password on the page (Admin account), and
