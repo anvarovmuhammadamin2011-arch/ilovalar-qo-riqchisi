@@ -44,9 +44,7 @@ static class MbsiInstaller
     [STAThread]
     static void Main()
     {
-        string here = Path.GetDirectoryName(Application.ExecutablePath);
-        string candidate = Path.Combine(here, LinkFileName);
-        if (File.Exists(candidate)) linkFile = candidate;
+        linkFile = FindLinkFile(Path.GetDirectoryName(Application.ExecutablePath));
 
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -99,7 +97,7 @@ static class MbsiInstaller
 
         if (linkFile != null)
         {
-            about.Text = "Ulash fayli topildi (" + LinkFileName + ").\n"
+            about.Text = "Ulash fayli topildi (" + Path.GetFileName(linkFile) + ").\n"
                 + "Dastur oʻrnatiladi va kompyuter oʻqituvchi paneliga oʻzi ulanadi.";
             // Nothing to choose: start right away.
             form.Shown += delegate { OnMain(main, EventArgs.Empty); };
@@ -108,6 +106,33 @@ static class MbsiInstaller
         form.Controls.AddRange(new Control[] { title, about, bar, status, main, close });
         form.AcceptButton = main;
         Application.Run(form);
+    }
+
+    /**
+     * The newest "mbsi-link*.txt" in the folder, or null. A browser saves a second download
+     * as "mbsi-link (1).txt", and that one must link the computer too.
+     */
+    internal static string FindLinkFile(string folder)
+    {
+        try
+        {
+            string newest = null;
+            DateTime newestTime = DateTime.MinValue;
+            foreach (string file in Directory.GetFiles(folder, "mbsi-link*.txt"))
+            {
+                DateTime time = File.GetLastWriteTimeUtc(file);
+                if (newest == null || time > newestTime)
+                {
+                    newest = file;
+                    newestTime = time;
+                }
+            }
+            return newest;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     static void OnMain(object sender, EventArgs e)
