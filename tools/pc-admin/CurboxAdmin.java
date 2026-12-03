@@ -580,6 +580,16 @@ public class CurboxAdmin {
                     case "/download/qr.png":
                         downloadQr(ex);
                         return;
+                    case "/download/mbsi-pc.exe":
+                        downloadPc(ex, PC_DOWNLOADS[0]);
+                        return;
+                    case "/download/mbsi.deb":
+                        downloadPc(ex, PC_DOWNLOADS[1]);
+                        return;
+                    case "/download":
+                    case "/download/":
+                        downloadPage(ex);
+                        return;
                     case "/api/device/message-image":
                         deviceMessageImage(ex);
                         return;
@@ -857,7 +867,7 @@ public class CurboxAdmin {
             String token = randomHex(16);
             device.put("user", username);
             device.put("platform", platform);
-            device.put("name", name.isEmpty() ? ("windows".equals(platform) ? "Computer" : "Phone") : name);
+            device.put("name", name.isEmpty() ? (isPc(platform) ? "Computer" : "Phone") : name);
             device.put("token", token);
             device.put("lastSeen", now);
             String os = limit(str(body, "osVersion").trim(), 40);
@@ -923,6 +933,18 @@ public class CurboxAdmin {
             }
             String platform = str(body, "platform").trim();
             if (!platform.isEmpty()) device.put("platform", normalizePlatform(platform));
+            // Computers say which admin features their version has; phones have them all.
+            if (body.get("features") instanceof List) {
+                List<String> features = new ArrayList<>();
+                for (Object f : (List<?>) body.get("features")) {
+                    String name2 = String.valueOf(f);
+                    if (DEVICE_FEATURES.contains(name2) && !features.contains(name2)) features.add(name2);
+                }
+                if (!features.equals(device.get("features"))) {
+                    device.put("features", features);
+                    changed = true;
+                }
+            }
             String version = limit(str(body, "appVersion").trim(), 40);
             if (!version.isEmpty()) device.put("appVersion", version);
             String os = limit(str(body, "osVersion").trim(), 40);
@@ -1116,8 +1138,8 @@ public class CurboxAdmin {
         synchronized (LOCK) {
             for (Map<String, Object> device : devices) {
                 if (!all && !ids.contains(str(device, "id"))) continue;
-                // Only the phone app shows messages so far.
-                if ("windows".equals(str(device, "platform"))) {
+                // Phones show messages; computers only from the version that says so.
+                if (!deviceCan(device, "messages")) {
                     skipped++;
                     continue;
                 }
@@ -1161,7 +1183,7 @@ public class CurboxAdmin {
         synchronized (LOCK) {
             for (Map<String, Object> device : devices) {
                 if (!all && !ids.contains(str(device, "id"))) continue;
-                if ("windows".equals(str(device, "platform"))) continue;
+                if (!deviceCan(device, "focus")) continue;
                 if (until == 0) device.remove("focusUntil");
                 else device.put("focusUntil", until);
                 markChanged(device);
@@ -1295,7 +1317,7 @@ public class CurboxAdmin {
         synchronized (LOCK) {
             for (Map<String, Object> device : devices) {
                 if (!ids.contains(str(device, "id"))) continue;
-                if ("windows".equals(str(device, "platform"))) continue;
+                if (!deviceCan(device, "liveView")) continue;
                 if (on) {
                     device.put("liveView", true);
                 } else {
@@ -1891,7 +1913,7 @@ public class CurboxAdmin {
         device.put("bonusDate", today);
         device.put("bonusMinutes", Math.min(600, current + minutes));
         markChanged(device);
-        if (!message.isEmpty() && !"windows".equals(str(device, "platform"))) queueMessage(device, message);
+        if (!message.isEmpty() && deviceCan(device, "messages")) queueMessage(device, message);
     }
 
     /** Call with LOCK held. Puts a text message in a phone's queue, like the panel's messages. */
@@ -2052,21 +2074,34 @@ public class CurboxAdmin {
         return out;
     }
 
-    /** POST {label}: the phone stopped an install and asks the admin for it. */
+    /** An app key a device sent, if it is a valid name on its platform; otherwise empty. */
+    static String cleanAppKey(String platform, String key) {
+        if ("windows".equals(platform)) {
+            String k = key.toLowerCase(Locale.ROOT);
+            return EXE_NAME.matcher(k).matches() ? k : "";
+        }
+        if ("linux".equals(platform)) {
+            String k = key.toLowerCase(Locale.ROOT);
+            return LINUX_NAME.matcher(k).matches() ? k : "";
+        }
+        return key.matches("[A-Za-z0-9_.]{1,200}") ? key : "";
+    }
+
+    /** POST {label, pkg}: the device stopped an install or a new program and asks the admin for it. */
     static void deviceInstallRequest(HttpExchange ex) throws IOException {
         String token = header(ex, "X-Device-Token");
         Map<String, Object> body = readJsonObject(ex);
         String label = cleanText(str(body, "label"), 100);
         String pkg = limit(str(body, "pkg").trim(), 200);
-        if (!pkg.matches("[A-Za-z0-9_.]{0,200}")) pkg = "";
-        if (label.isEmpty()) label = pkg;
-        if (label.isEmpty()) label = "?";
         synchronized (LOCK) {
             Map<String, Object> device = token.isEmpty() ? null : findIn(devices, "token", token);
             if (device == null) {
                 sendJson(ex, 403, error("unknown_device"));
                 return;
             }
+            pkg = cleanAppKey(str(device, "platform"), pkg);
+            if (label.isEmpty()) label = pkg;
+            if (label.isEmpty()) label = "?";
             long now = System.currentTimeMillis();
             if (now < num(device, "installAllowUntil")) {
                 sendJson(ex, 200, Map.of("ok", true, "status", "approved"));
@@ -2110,9 +2145,9 @@ public class CurboxAdmin {
                 if (!pkg.isEmpty()) {
                     List<String> blocked = strings(device.get("blockedApps"));
                     if (blocked.remove(pkg)) device.put("blockedApps", blocked);
-                } else {
-                    device.put("installAllowUntil", now + INSTALL_WINDOW_MS);
                 }
+                // A computer asks for a program it found; its installer may need the window too.
+                if (pkg.isEmpty() || isPc(str(device, "platform"))) device.put("installAllowUntil", now + INSTALL_WINDOW_MS);
             }
             // Requests for the same app are answered together.
             for (Map<String, Object> r : mapsOf(device.get("installRequests"))) {
@@ -2642,10 +2677,20 @@ public class CurboxAdmin {
         "com.google.android.contacts", "com.samsung.android.contacts"
     );
 
-    /** Apps a block never touches: Android launcher, dialer, settings, keyboard, Curbox; Windows system programs. */
+    /** Linux programs a block never touches: the desktop, sign in, sound and MBSI itself. */
+    static final Set<String> LINUX_ESSENTIAL = Set.of(
+        "mbsi", "java", "systemd", "dbus-daemon", "dbus-broker", "xorg", "xwayland", "gdm3", "gdm", "lightdm",
+        "gnome-shell", "gnome-session-binary", "gnome-settings-daemon", "nautilus", "xfce4-session", "xfwm4",
+        "xfce4-panel", "xfdesktop", "thunar", "cinnamon", "cinnamon-session", "nemo", "mate-session", "marco",
+        "mate-panel", "caja", "plasmashell", "kwin_x11", "kwin_wayland", "dolphin", "pipewire", "wireplumber",
+        "pulseaudio", "ibus-daemon", "polkitd", "networkmanager", "nm-applet", "sudo", "pkexec", "bash", "sh"
+    );
+
+    /** Apps a block never touches: Android launcher, dialer, settings, keyboard, Curbox; Windows and Linux system programs. */
     static boolean isEssentialApp(String platform, String app) {
         String p = app.toLowerCase(Locale.ROOT);
         if ("windows".equals(platform)) return PcWindows.ESSENTIAL.contains(p);
+        if ("linux".equals(platform)) return LINUX_ESSENTIAL.contains(p);
         return p.startsWith("neth.iecal.curbox") || ANDROID_ESSENTIAL.contains(p)
             || p.contains("launcher") || p.contains("inputmethod") || p.endsWith(".keyboard");
     }
@@ -3024,32 +3069,35 @@ public class CurboxAdmin {
     static final List<String> globalSites = new ArrayList<>();
     static final Pattern PACKAGE_NAME = Pattern.compile("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+");
     static final Pattern EXE_NAME = Pattern.compile("[a-z0-9 ._()+-]{1,80}\\.exe");
+    /** A Linux program as the agent matches it: the file name of what runs, in lower case. */
+    static final Pattern LINUX_NAME = Pattern.compile("[a-z0-9][a-z0-9._+-]{0,79}");
 
-    /** Common apps with their Android packages and Windows programs, so a profile names them once. */
+    /** Common apps with their Android packages, Windows and Linux programs, so a profile names them once. */
     static final List<Map<String, Object>> KNOWN_APPS = new ArrayList<>();
     static {
-        knownApp("TikTok", List.of("com.zhiliaoapp.musically", "com.ss.android.ugc.trill"), List.of("tiktok.exe"));
-        knownApp("Instagram", List.of("com.instagram.android", "com.instagram.lite"), List.of());
-        knownApp("YouTube", List.of("com.google.android.youtube", "com.google.android.apps.youtube.music"), List.of());
-        knownApp("Telegram", List.of("org.telegram.messenger", "org.telegram.messenger.web", "org.thunderdog.challegram"), List.of("telegram.exe"));
-        knownApp("WhatsApp", List.of("com.whatsapp", "com.whatsapp.w4b"), List.of("whatsapp.exe"));
-        knownApp("Facebook", List.of("com.facebook.katana", "com.facebook.lite"), List.of());
-        knownApp("Snapchat", List.of("com.snapchat.android"), List.of());
-        knownApp("Discord", List.of("com.discord"), List.of("discord.exe"));
-        knownApp("Roblox", List.of("com.roblox.client"), List.of("robloxplayerbeta.exe"));
-        knownApp("Minecraft", List.of("com.mojang.minecraftpe"), List.of("minecraft.exe", "minecraftlauncher.exe"));
-        knownApp("PUBG Mobile", List.of("com.tencent.ig", "com.pubg.imobile"), List.of("tslgame.exe"));
-        knownApp("Free Fire", List.of("com.dts.freefireth", "com.dts.freefiremax"), List.of());
-        knownApp("Steam", List.of(), List.of("steam.exe"));
-        knownApp("Netflix", List.of("com.netflix.mediaclient"), List.of());
-        knownApp("Chrome", List.of("com.android.chrome"), List.of("chrome.exe"));
+        knownApp("TikTok", List.of("com.zhiliaoapp.musically", "com.ss.android.ugc.trill"), List.of("tiktok.exe"), List.of());
+        knownApp("Instagram", List.of("com.instagram.android", "com.instagram.lite"), List.of(), List.of());
+        knownApp("YouTube", List.of("com.google.android.youtube", "com.google.android.apps.youtube.music"), List.of(), List.of());
+        knownApp("Telegram", List.of("org.telegram.messenger", "org.telegram.messenger.web", "org.thunderdog.challegram"), List.of("telegram.exe"), List.of("telegram-desktop", "telegram"));
+        knownApp("WhatsApp", List.of("com.whatsapp", "com.whatsapp.w4b"), List.of("whatsapp.exe"), List.of());
+        knownApp("Facebook", List.of("com.facebook.katana", "com.facebook.lite"), List.of(), List.of());
+        knownApp("Snapchat", List.of("com.snapchat.android"), List.of(), List.of());
+        knownApp("Discord", List.of("com.discord"), List.of("discord.exe"), List.of("discord"));
+        knownApp("Roblox", List.of("com.roblox.client"), List.of("robloxplayerbeta.exe"), List.of());
+        knownApp("Minecraft", List.of("com.mojang.minecraftpe"), List.of("minecraft.exe", "minecraftlauncher.exe"), List.of("minecraft-launcher"));
+        knownApp("PUBG Mobile", List.of("com.tencent.ig", "com.pubg.imobile"), List.of("tslgame.exe"), List.of());
+        knownApp("Free Fire", List.of("com.dts.freefireth", "com.dts.freefiremax"), List.of(), List.of());
+        knownApp("Steam", List.of(), List.of("steam.exe"), List.of("steam"));
+        knownApp("Netflix", List.of("com.netflix.mediaclient"), List.of(), List.of());
+        knownApp("Chrome", List.of("com.android.chrome"), List.of("chrome.exe"), List.of("chrome", "chromium"));
     }
 
-    static void knownApp(String name, List<String> android, List<String> windows) {
+    static void knownApp(String name, List<String> android, List<String> windows, List<String> linux) {
         Map<String, Object> app = new LinkedHashMap<>();
         app.put("name", name);
         app.put("android", android);
         app.put("windows", windows);
+        app.put("linux", linux);
         KNOWN_APPS.add(app);
     }
 
@@ -3105,7 +3153,7 @@ public class CurboxAdmin {
         sendJson(ex, 200, ok());
     }
 
-    /** A checked profile. Apps name each app once with its Android packages and Windows programs. */
+    /** A checked profile. Apps name each app once with its Android packages, Windows and Linux programs. */
     static Map<String, Object> cleanProfile(Map<String, Object> in) throws BadSiteException {
         String name = limit(str(in, "name").trim(), 40);
         if (name.isEmpty()) throw new IllegalArgumentException();
@@ -3118,11 +3166,15 @@ public class CurboxAdmin {
             for (String exe : cleanList(a.get("windows"), false)) windows.add(exe.toLowerCase(Locale.ROOT));
             for (String pkg : android) if (!PACKAGE_NAME.matcher(pkg).matches()) throw new IllegalArgumentException();
             for (String exe : windows) if (!EXE_NAME.matcher(exe).matches()) throw new IllegalArgumentException();
-            if (appName.isEmpty() || (android.isEmpty() && windows.isEmpty())) throw new IllegalArgumentException();
+            List<String> linux = new ArrayList<>();
+            for (String prog : cleanList(a.get("linux"), false)) linux.add(prog.toLowerCase(Locale.ROOT));
+            for (String prog : linux) if (!LINUX_NAME.matcher(prog).matches()) throw new IllegalArgumentException();
+            if (appName.isEmpty() || (android.isEmpty() && windows.isEmpty() && linux.isEmpty())) throw new IllegalArgumentException();
             Map<String, Object> app = new LinkedHashMap<>();
             app.put("name", appName);
             app.put("android", android);
             app.put("windows", windows);
+            app.put("linux", linux);
             apps.add(app);
         }
         String mode = str(in, "mode").equals("schedule") ? "schedule" : "always";
@@ -3302,6 +3354,67 @@ public class CurboxAdmin {
         }
     }
 
+    /** Release file names of the Windows installer and the Linux package. */
+    static final String[] PC_DOWNLOADS = {"MBSI-PC-Setup.exe", "mbsi_amd64.deb"};
+
+    /** Where the computer installers are, when this server does not keep a copy. */
+    static String pcDownloadBase() {
+        String base = System.getenv("CURBOX_PC_DOWNLOAD_BASE");
+        if (base == null || !base.matches("https://[^\\s\"<>]+")) {
+            base = "https://github.com/anvarovmuhammadamin2011-arch/ilovalar-qo-riqchisi/releases/latest/download";
+        }
+        return base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
+    }
+
+    /**
+     * The computer installers are too big for this server's disk, so it sends the browser to
+     * the release, unless a copy was put in the data folder's "downloads".
+     */
+    static void downloadPc(HttpExchange ex, String fileName) throws IOException {
+        Path file = DATA_DIR.resolve("downloads").resolve(fileName);
+        securityHeaders(ex);
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        if (Files.isRegularFile(file)) {
+            ex.getResponseHeaders().set("Content-Type", fileName.endsWith(".deb")
+                ? "application/vnd.debian.binary-package" : "application/vnd.microsoft.portable-executable");
+            ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"" + fileName + "\"");
+            ex.sendResponseHeaders(200, Files.size(file));
+            try (OutputStream os = ex.getResponseBody()) {
+                Files.copy(file, os);
+            }
+            return;
+        }
+        ex.getResponseHeaders().set("Location", pcDownloadBase() + "/" + fileName);
+        ex.sendResponseHeaders(302, -1);
+        ex.close();
+    }
+
+    /** A plain page with the phone app and both computer installers, and how to set each up. */
+    static void downloadPage(HttpExchange ex) throws IOException {
+        String html = "<!DOCTYPE html><html lang=\"uz\"><head><meta charset=\"utf-8\">"
+            + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>MBSI yuklab olish</title>"
+            + "<style>body{font-family:system-ui,sans-serif;max-width:640px;margin:32px auto;padding:0 16px;color:#1f2933;line-height:1.5}"
+            + "h1{font-size:24px}section{border:1px solid #d9dee5;border-radius:10px;padding:16px;margin:14px 0}"
+            + "a.b{display:inline-block;background:#1d4ed8;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:600}"
+            + "code{background:#f1f4f8;padding:2px 6px;border-radius:4px}small{color:#5b6673}</style></head><body>"
+            + "<h1>MBSI Qo'riqchi: yuklab olish</h1>"
+            + "<section><h2>Telefon (Android)</h2><p><a class=\"b\" href=\"/download/mbsi.apk\">APK ni yuklab olish</a></p>"
+            + "<small>O'rnatgandan keyin o'quvchi login va parol bilan kiradi.</small></section>"
+            + "<section><h2>Windows kompyuter</h2><p><a class=\"b\" href=\"/download/mbsi-pc.exe\">Windows o'rnatuvchisi</a></p>"
+            + "<small>Administrator hisobida ishga tushiring. O'rnatilgach, ochilgan oynada server manzili, login va parolni kiriting.</small></section>"
+            + "<section><h2>Linux kompyuter (Ubuntu/Debian)</h2><p><a class=\"b\" href=\"/download/mbsi.deb\">.deb paketni yuklab olish</a></p>"
+            + "<small>O'rnatish: <code>sudo apt install ./mbsi_amd64.deb</code>, so'ng ulash: <code>sudo mbsi --link</code></small></section>"
+            + "</body></html>";
+        byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
+        ex.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        securityHeaders(ex);
+        ex.sendResponseHeaders(200, bytes.length);
+        try (OutputStream os = ex.getResponseBody()) {
+            os.write(bytes);
+        }
+    }
+
     /** A QR code for the download link, for one of this computer's own addresses only. */
     static void downloadQr(HttpExchange ex) throws IOException {
         List<String> urls = downloadUrls();
@@ -3380,9 +3493,9 @@ public class CurboxAdmin {
         return out;
     }
 
-    /** The app keys a profile app means on this platform: Android packages or Windows programs. */
+    /** The app keys a profile app means on this platform: Android packages, Windows or Linux programs. */
     static List<String> appKeys(Map<String, Object> app, String platform) {
-        return strings(app.get("windows".equals(platform) ? "windows" : "android"));
+        return strings(app.get(isPc(platform) ? platform : "android"));
     }
 
     /**
@@ -3393,7 +3506,7 @@ public class CurboxAdmin {
      */
     static Map<String, Object> effective(Map<String, Object> device) {
         String platform = str(device, "platform");
-        boolean android = !"windows".equals(platform);
+        boolean android = !isPc(platform);
         Map<String, List<String>> apps = new LinkedHashMap<>();
         Map<String, String> appLabels = new LinkedHashMap<>();
         Map<String, List<String>> sites = new LinkedHashMap<>();
@@ -4051,7 +4164,7 @@ public class CurboxAdmin {
             String platform = str(device, "platform");
             @SuppressWarnings("unchecked")
             Map<String, String> labels = (Map<String, String>) device.get("labels");
-            String type = "windows".equals(platform) ? "Computer" : "Phone";
+            String type = "windows".equals(platform) ? "Windows" : "linux".equals(platform) ? "Linux" : "Phone";
             for (LocalDate d = q.from; !d.isAfter(q.to); d = d.plusDays(1)) {
                 Map<String, Object> day = usageDay(id, d.toString());
                 if (day == null) continue;
@@ -4454,9 +4567,26 @@ public class CurboxAdmin {
         return v instanceof Number ? ((Number) v).longValue() : 0L;
     }
 
-    /** Devices are "android" phones or "windows" computers; anything else counts as a phone. */
+    /** Devices are "android" phones, "windows" or "linux" computers; anything else counts as a phone. */
     static String normalizePlatform(String raw) {
-        return "windows".equalsIgnoreCase(raw.trim()) ? "windows" : "android";
+        String p = raw.trim().toLowerCase(Locale.ROOT);
+        return p.equals("windows") || p.equals("linux") ? p : "android";
+    }
+
+    static boolean isPc(String platform) {
+        return "windows".equals(platform) || "linux".equals(platform);
+    }
+
+    /** Admin features a device may report having. */
+    static final Set<String> DEVICE_FEATURES = Set.of("messages", "liveView", "focus", "timeRequest", "installRequest");
+
+    /**
+     * Whether the device can do one of {@link #DEVICE_FEATURES}. Phones can do all; a computer
+     * only what its version listed, so older computers are never sent what they cannot show.
+     */
+    static boolean deviceCan(Map<String, Object> device, String feature) {
+        if (!isPc(str(device, "platform"))) return true;
+        return strings(device.get("features")).contains(feature);
     }
 
     static String limit(String s, int max) {

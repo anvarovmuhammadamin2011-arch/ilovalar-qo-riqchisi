@@ -244,6 +244,7 @@ window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", fun
   td.num, th.num { text-align: right; white-space: nowrap; }
   .rank { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; background: var(--primary-soft); color: var(--primary); flex: none; }
   .qrbox { display: flex; gap: 16px; align-items: center; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .pcdl { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
   .qrbox img { border-radius: 12px; background: #fff; image-rendering: pixelated; }
   .qrbox a { word-break: break-all; display: block; margin: 6px 0; color: var(--primary); }
   img.qrbig { width: 100%; max-width: 360px; display: block; margin: 12px auto 0; background: #fff; border-radius: 12px; image-rendering: pixelated; }
@@ -308,6 +309,7 @@ window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", fun
   .sa-tile:hover { box-shadow: var(--shadow-lift); transform: translateY(-2px); border-color: color-mix(in srgb, var(--primary) 28%, var(--line)); }
   .sa-tile.off { opacity: .66; }
   .sa-screen { position: relative; aspect-ratio: 9 / 16; background: #0B0D14; display: grid; place-items: center; overflow: hidden; }
+  .sa-screen.wide { aspect-ratio: 16 / 10; }
   .sa-screen img { width: 100%; height: 100%; object-fit: contain; display: block; }
   .sa-screen > svg.ic { width: 44px; height: 44px; color: #3A3F55; }
   .sa-screen .sa-live { position: absolute; top: 8px; left: 8px; background: var(--err); color: #fff; font-size: 11px; font-weight: 800; letter-spacing: .06em; padding: 3px 8px; border-radius: 99px; display: inline-flex; align-items: center; gap: 5px; }
@@ -817,6 +819,19 @@ function button(text, className, iconName, onClick) {
 // English is written in the code. Uzbek comes from this dictionary: whole texts first,
 // then patterns for texts with names or numbers. Pages are translated as they are drawn.
 const UZ = {
+  "No online devices to watch.": "Ko‘rish uchun onlayn qurilma yo‘q.",
+  "Windows computers": "Windows kompyuterlar", "Linux computers": "Linux kompyuterlar", "Linux computer": "Linux kompyuter",
+  "Live view needs a newer MBSI on this computer.": "Jonli ekran uchun bu kompyuterda MBSI ning yangi versiyasi kerak.",
+  "These devices cannot show messages yet. Computers need a newer MBSI.": "Bu qurilmalar hali xabar ko‘rsata olmaydi. Kompyuterlarga MBSI ning yangi versiyasi kerak.",
+  "Usage is not available on this computer yet. It starts after someone signs in.": "Bu kompyuterda foydalanish ma’lumoti hali yo‘q. U kimdir kompyuterga kirgandan keyin boshlanadi.",
+  "Needs usage from this computer. It starts after someone signs in.": "Bu kompyuterdan foydalanish ma’lumoti kerak. U kimdir kompyuterga kirgandan keyin boshlanadi.",
+  "Add a computer": "Kompyuter qo‘shish", "Windows installer": "Windows o‘rnatuvchisi", "Linux package (.deb)": "Linux paketi (.deb)",
+  "Download page": "Yuklab olish sahifasi",
+  "Live view and time per program need the Xorg desktop, not Wayland.": "Jonli ekran va dastur bo‘yicha vaqt uchun Wayland emas, Xorg ish stoli kerak.",
+  "See the computer screen, refreshed every 1-2 seconds. The computer shows a notice while it is being viewed.": "Kompyuter ekranini ko‘ring, har 1-2 soniyada yangilanadi. Ko‘rilayotganda kompyuterda ogohlantirish chiqadi.", "Linux program, like steam": "Linux dasturi, masalan steam",
+  "Windows: run the installer as an administrator, then type the address and a login.": "Windows: o‘rnatuvchini administrator sifatida ishga tushiring, so‘ng manzil va loginni kiriting.",
+  "Linux (Ubuntu/Debian): sudo apt install ./mbsi_amd64.deb, then sudo mbsi --link.": "Linux (Ubuntu/Debian): sudo apt install ./mbsi_amd64.deb, so‘ng sudo mbsi --link.",
+  "Students use their own computer accounts without admin rights.": "O‘quvchilar admin huquqisiz o‘z hisoblaridan foydalanadi.",
   "Newest app:": "Eng yangi ilova:",
   "When a device reaches its limit, everything except calls, emergency calls, alarms and settings is blocked until midnight.": "Qurilma limitga yetganda qo‘ng‘iroq, favqulodda chaqiruv, budilnik va sozlamalardan boshqa hamma narsa yarim tungacha bloklanadi.",
   "Limits for everyone": "Hamma uchun limitlar",
@@ -1481,7 +1496,12 @@ function timeAgo(ms) {
   return new Date(ms).toLocaleDateString(LOCALE);
 }
 
-function isPc(d) { return d.platform === "windows"; }
+function isPc(d) { return d.platform === "windows" || d.platform === "linux"; }
+function isLinux(d) { return d.platform === "linux"; }
+// Phones can do everything; a computer only what its MBSI version reported.
+function can(d, feature) { return !isPc(d) || (d.features || []).includes(feature); }
+// The keys a built in app means on this device: Android packages, Windows or Linux programs.
+function knownKeys(k, d) { return (isPc(d) ? k[d.platform] : k.android) || []; }
 
 let toastTimer = 0;
 function toast(text) {
@@ -1876,6 +1896,26 @@ function connectSteps(box) {
     ? "Devices connect over the internet, from any WiFi or mobile data."
     : "Every device must use the same WiFi as this computer."));
   box.appendChild(appQr(addresses[0]));
+  box.appendChild(pcDownloads(addresses[0]));
+}
+
+/** Links to the Windows installer and the Linux package, and how to link a computer. */
+function pcDownloads(address) {
+  const base = /^https?:\/\//.test(address) ? address : "http://" + address;
+  const wrap = el("div", "stack pcdl");
+  wrap.appendChild(el("div", "title wrap", "Add a computer"));
+  const links = el("div", "inline wrap");
+  for (const [href, label] of [["/download/mbsi-pc.exe", "Windows installer"], ["/download/mbsi.deb", "Linux package (.deb)"], ["/download", "Download page"]]) {
+    links.appendChild(button(label, "ghost small", "apps", () => window.open(base + href, "_blank", "noopener")));
+  }
+  const ol = el("ol", "steps muted small");
+  ol.append(
+    el("li", "", "Windows: run the installer as an administrator, then type the address and a login."),
+    el("li", "", "Linux (Ubuntu/Debian): sudo apt install ./mbsi_amd64.deb, then sudo mbsi --link."),
+    el("li", "", "Students use their own computer accounts without admin rights.")
+  );
+  wrap.append(links, ol);
+  return wrap;
 }
 
 /** QR code that downloads the phone app from this computer over the WiFi. */
@@ -1952,17 +1992,17 @@ function startSaTimer() {
 // Only what the wall shows; lastFrameAt moves every frame and is deliberately left out
 // so a live tile is not torn down and rebuilt on every poll.
 function saKey() {
-  return overview.devices.filter((d) => !isPc(d)).map((d) => [d.id, d.name, d.user, d.online, !!d.liveView]);
+  return overview.devices.filter((d) => can(d, "liveView")).map((d) => [d.id, d.name, d.user, d.online, !!d.liveView, d.platform]);
 }
 
 function updateSuperAdmin() {
-  const phones = overview.devices.filter((d) => !isPc(d));
+  const phones = overview.devices.filter((d) => can(d, "liveView"));
   const online = phones.filter((d) => d.online).length;
   const live = phones.filter((d) => d.liveView).length;
   const sum = $("saSum");
   if (sum) {
     sum.replaceChildren();
-    for (const [n, lab] of [[phones.length, "Phones"], [online, "Online"], [live, "Live now"]]) {
+    for (const [n, lab] of [[phones.length, "Devices"], [online, "Online"], [live, "Live now"]]) {
       const box = el("div");
       box.append(el("b", "", String(n)), el("div", "lab", lab));
       sum.appendChild(box);
@@ -1984,7 +2024,7 @@ function renderSaWall(phones) {
   const sorted = [...phones].sort((a, b) => (b.liveView - a.liveView) || (b.online - a.online) || (b.lastSeen - a.lastSeen));
   for (const d of sorted) {
     const tile = el("div", "sa-tile" + (d.online ? "" : " off"));
-    const screen = el("div", "sa-screen");
+    const screen = el("div", "sa-screen" + (isPc(d) ? " wide" : ""));
     if (d.liveView) {
       const img = el("img");
       img.dataset.devid = d.id;
@@ -2024,8 +2064,8 @@ function refreshSaFrames() {
 }
 
 async function setLiveViewMany(on) {
-  const phones = overview.devices.filter((d) => !isPc(d) && (on ? d.online : d.liveView));
-  if (!phones.length) { toast(on ? "No online phones to watch." : "No live screens to stop."); return; }
+  const phones = overview.devices.filter((d) => can(d, "liveView") && (on ? d.online : d.liveView));
+  if (!phones.length) { toast(on ? "No online devices to watch." : "No live screens to stop."); return; }
   await api("/api/admin/live-view", { deviceIds: phones.map((d) => d.id), on });
   await refresh();
   update();
@@ -2442,7 +2482,7 @@ function renderOnlineNow(box) {
       el("div", "cmeta", (d.user ? d.user + " · " : "") + (app ? tr("Most used today:") + " " + app.l + " " + fmtDur(app.ms) : tr("No apps used today"))));
     row.appendChild(main);
     if (d.liveView) row.appendChild(el("span", "livetag", "LIVE"));
-    if (!isPc(d)) {
+    if (can(d, "liveView")) {
       row.appendChild(button(d.liveView ? "Open" : "Watch", "ghost small", "eye", async () => {
         if (!d.liveView) await setLiveView(d, true);
         location.hash = "#/devices/" + encodeURIComponent(d.id) + "/liveview";
@@ -2672,7 +2712,7 @@ function renderMostBlocked(box) {
     const apps = new Set((d.effective && d.effective.blockedApps) || []);
     const sites = new Set((d.effective && d.effective.blockedSites) || []);
     for (const k of overview.knownApps || []) {
-      if ((k.android || []).concat(k.windows || []).some((p) => apps.has(p))) bump(k.name, "App");
+      if ((k.android || []).concat(k.windows || [], k.linux || []).some((p) => apps.has(p))) bump(k.name, "App");
     }
     for (const [cat, members] of Object.entries(overview.categories || {})) {
       if (members.some((m) => sites.has(m))) bump(CATEGORY_LABELS[cat] || cat, "Websites");
@@ -2853,7 +2893,7 @@ function mountBlockApps(content) {
 function knownState(k) {
   let on = 0, total = 0;
   for (const d of activeDevices()) {
-    const pkgs = isPc(d) ? k.windows || [] : k.android || [];
+    const pkgs = knownKeys(k, d);
     if (!pkgs.length) continue;
     total++;
     const blocked = new Set((d.effective && d.effective.blockedApps) || []);
@@ -2863,7 +2903,7 @@ function knownState(k) {
 }
 
 async function blockKnownApp(k, block) {
-  const targets = activeDevices().filter((d) => (isPc(d) ? k.windows || [] : k.android || []).length);
+  const targets = activeDevices().filter((d) => knownKeys(k, d).length);
   if (!targets.length) { toast("No device can run this app."); return; }
   const ok = await modal({
     title: (block ? "Block " : "Allow ") + k.name + "?",
@@ -2873,7 +2913,7 @@ async function blockKnownApp(k, block) {
   if (!ok) return;
   let failed = 0;
   for (const d of targets) {
-    const pkgs = isPc(d) ? k.windows : k.android;
+    const pkgs = knownKeys(k, d);
     const own = new Set(d.blockedApps || []);
     pkgs.forEach((p) => (block ? own.add(p) : own.delete(p)));
     const { status } = await api("/api/admin/rules", { deviceId: d.id, blockedApps: [...own] });
@@ -3097,8 +3137,8 @@ const devFilter = { q: "", type: "all", state: "all", sort: "name", group: "", v
 // Ticked devices, kept while moving between pages so a category can go to all of them.
 const selected = new Set();
 
-function platformOf(d) { return d.platform === "windows" ? "windows" : "android"; }
-function osText(d) { return d.osVersion || (isPc(d) ? "Windows" : "Android"); }
+function platformOf(d) { return isPc(d) ? d.platform : "android"; }
+function osText(d) { return d.osVersion || (isLinux(d) ? "Linux" : isPc(d) ? "Windows" : "Android"); }
 
 function selectBox(options, value, label, onChange) {
   const s = el("select");
@@ -3153,7 +3193,7 @@ function mountDevices(content) {
   search.oninput = () => { devFilter.q = search.value; redrawDevices(); };
   bar.append(
     search,
-    selectBox([["all", "All types"], ["android", "Phones"], ["windows", "Computers"]], devFilter.type, "Device type",
+    selectBox([["all", "All types"], ["android", "Phones"], ["windows", "Windows computers"], ["linux", "Linux computers"]], devFilter.type, "Device type",
       (v) => { devFilter.type = v; redrawDevices(); }),
     selectBox([["all", "Online and offline"], ["online", "Online"], ["offline", "Offline"]], devFilter.state, "Status",
       (v) => { devFilter.state = v; redrawDevices(); }),
@@ -3522,10 +3562,11 @@ function updateDevice() {
       el("div", "title", d.name),
       el("div", "tiny", d.user + " · " + (d.fullName ? d.model + " · " : "") + osText(d) + (d.appVersion ? " · Curbox " + d.appVersion : ""))
     );
-    const extra = isPc(d) ? [] : [
-      button("Send message", "primary", "bell", () => sendMessageTo([d])),
-      focusOn(d) ? button("Stop focus", "danger", "clock", () => setFocus([d], false, 0)) : button("Focus time", "ghost", "clock", () => focusDialog([d], false))
-    ];
+    const extra = [];
+    if (can(d, "messages")) extra.push(button("Send message", "primary", "bell", () => sendMessageTo([d])));
+    if (can(d, "focus")) {
+      extra.push(focusOn(d) ? button("Stop focus", "danger", "clock", () => setFocus([d], false, 0)) : button("Focus time", "ghost", "clock", () => focusDialog([d], false)));
+    }
     if (focusOn(d)) info.appendChild(pill("Focus until " + clockTime(d.focusUntil), "warn", "clock"));
     row.append(typeIcon(d), info, statusBadge(d), ...extra, button("Rename", "ghost", "edit", () => renameDevice(d)),
       button("Remove", "danger", "trash", async () => {
@@ -3542,10 +3583,14 @@ function clockTime(ms) { return new Date(ms).toLocaleTimeString(LOCALE, { hour: 
 // Live view: shows the phone screen as frames refreshed ~every 1.5s.
 function mountDevLiveView(panel) {
   const id = route.id;
+  const dev = overview.devices.find((x) => x.id === id);
+  const pc = !!dev && isPc(dev);
   const card = el("section", "card");
   card.append(
     el("div", "title", "Live view"),
-    el("div", "tiny", "See the phone screen, refreshed every 1-2 seconds. The phone asks its owner to allow screen sharing and shows a notice while it is being viewed.")
+    el("div", "tiny", pc
+      ? "See the computer screen, refreshed every 1-2 seconds. The computer shows a notice while it is being viewed."
+      : "See the phone screen, refreshed every 1-2 seconds. The phone asks its owner to allow screen sharing and shows a notice while it is being viewed.")
   );
   const btnWrap = el("div", "head");
   btnWrap.id = "liveBtnWrap";
@@ -3554,7 +3599,8 @@ function mountDevLiveView(panel) {
   const img = el("img");
   img.id = "liveImg";
   img.alt = "Live screen";
-  img.style.cssText = "display:block;max-width:360px;width:100%;margin-top:12px;border-radius:14px;background:#000";
+  // Phone screens stand upright; computer screens are wide.
+  img.style.cssText = "display:block;max-width:" + (pc ? "960px" : "360px") + ";width:100%;margin-top:12px;border-radius:14px;background:#000";
   card.append(btnWrap, status, img);
   panel.appendChild(card);
 
@@ -3582,8 +3628,8 @@ function updateDevLiveView(d) {
   const wrap = $("liveBtnWrap");
   const status = $("liveStatus");
   if (!wrap) return;
-  if (isPc(d)) {
-    wrap.replaceChildren(el("div", "tiny", "Live view is available for phones only."));
+  if (!can(d, "liveView")) {
+    wrap.replaceChildren(el("div", "tiny", "Live view needs a newer MBSI on this computer."));
     if (status) status.textContent = "";
     return;
   }
@@ -3607,7 +3653,7 @@ async function setLiveView(d, on) {
 
 /** Focus time: until it ends, phones open only calls, the clock and emergency screens. */
 async function focusDialog(targets, all) {
-  const phones = (all ? overview.devices : targets).filter((d) => !isPc(d));
+  const phones = (all ? overview.devices : targets).filter((d) => can(d, "focus"));
   if (!phones.length) { toast("Focus time works on phones only."); return; }
   const who = all ? tr("All phones") + " (" + phones.length + ")" : phones.length === 1 ? phones[0].name : phones.length + " " + tr("phones");
   const minutes = await modal({
@@ -3652,8 +3698,8 @@ function shrinkImage(file) {
 
 /** Sends a message the phones show on the whole screen within about 10 seconds. */
 async function sendMessageTo(targets) {
-  const phones = targets.filter((d) => !isPc(d));
-  if (!phones.length) { toast("Messages work on phones only."); return; }
+  const phones = targets.filter((d) => can(d, "messages"));
+  if (!phones.length) { toast("These devices cannot show messages yet. Computers need a newer MBSI."); return; }
   let image = "";
   const form = el("div", "msgform stack");
   const text = el("textarea");
@@ -3783,12 +3829,18 @@ const CAPABILITIES = {
     [true, "Block whole websites, like youtube.com, for the whole computer."],
     [false, "Parts of a website, like youtube.com/shorts, cannot be blocked on a computer."],
     [false, "A browser with secure DNS turned on can skip website blocks."]
+  ],
+  linux: [
+    [true, "Close blocked programs within two seconds."],
+    [true, "Block whole websites, like youtube.com, for the whole computer."],
+    [false, "Parts of a website, like youtube.com/shorts, cannot be blocked on a computer."],
+    [false, "Live view and time per program need the Xorg desktop, not Wayland."]
   ]
 };
 
 function updateDevOverview(d) {
   if (changed("devRules", [d.effective, d.pending, overview.groups])) renderRuleSources(d);
-  $("devMsgsCard").classList.toggle("hidden", isPc(d));
+  $("devMsgsCard").classList.toggle("hidden", !can(d, "messages"));
   if (changed("devMsgs", [d.messageLog, tick()])) {
     const box = $("devMsgs");
     box.replaceChildren();
@@ -3807,7 +3859,7 @@ function updateDevOverview(d) {
   const facts = $("devFacts");
   facts.replaceChildren();
   const rows = [
-    ["Type", isPc(d) ? "Windows computer" : "Android phone"],
+    ["Type", isLinux(d) ? "Linux computer" : isPc(d) ? "Windows computer" : "Android phone"],
     ["Name", d.fullName || "Not set"],
     ["Model", d.model],
     ["User", d.user],
@@ -4316,7 +4368,8 @@ function usageRow(d, ms, max, noDataText) {
 function noUsageText(d) {
   if (!d.hasData) {
     return isPc(d)
-      ? "Usage is not available on this computer yet. It starts after someone signs in to Windows."
+      ? (isLinux(d) ? "Usage is not available on this computer yet. It starts after someone signs in."
+        : "Usage is not available on this computer yet. It starts after someone signs in to Windows.")
       : "No usage yet. The phone sends it every 5 minutes.";
   }
   return "No report for this time.";
@@ -4345,7 +4398,7 @@ function appTable(apps, limit) {
     fill.style.width = Math.max(2, Math.round((a.ms / Math.max(total, 1)) * 100)) + "%";
     meter.appendChild(fill);
     share.appendChild(meter);
-    tr.append(name, el("td", "small", a.platform === "windows" ? "Computer" : "Phone"),
+    tr.append(name, el("td", "small", isPc(a) ? "Computer" : "Phone"),
       el("td", "small", String(a.devices)), el("td", "small strong", fmtDur(a.ms)), share);
     body.appendChild(tr);
   }
@@ -4740,7 +4793,8 @@ function noDataText(d) {
   if (d.pending) return tr("Waiting for your approval.");
   if (!d.lastSeen) return tr("Never connected yet.");
   if (!d.online) return tr("Not connected. Last sync:") + " " + timeAgo(d.lastSeen) + ".";
-  if (isPc(d)) return tr("Needs usage from this computer. It starts after someone signs in to Windows.");
+  if (isPc(d)) return tr(isLinux(d) ? "Needs usage from this computer. It starts after someone signs in."
+    : "Needs usage from this computer. It starts after someone signs in to Windows.");
   return tr("Connected. Usage arrives within a few minutes.");
 }
 
@@ -4795,7 +4849,7 @@ function limitCard(d, u) {
 
   const acts = el("div", "inline wrap lacts");
   acts.append(button("Change", "ghost small", "edit", () => deviceLimitDialog(d)));
-  if (!isPc(d)) acts.append(button("Extra time", "ghost small", "plus", () => bonusDialog([d], false)));
+  acts.append(button("Extra time", "ghost small", "plus", () => bonusDialog([d], false)));
   card.appendChild(acts);
   return card;
 }
@@ -5661,7 +5715,7 @@ function renderGroupPanel(g) {
   const students = groupStudents(g);
   const ids = groupDeviceIds(g);
   const devs = overview.devices.filter((d) => ids.has(d.id));
-  const phones = devs.filter((d) => !isPc(d));
+  const phones = devs.filter((d) => can(d, "focus"));
   const usedBy = overview.profiles.filter((p) => p.assign.groups.includes(g.id)).map((p) => p.name);
 
   const head = el("div", "uhead");
@@ -5890,15 +5944,16 @@ async function editProfile(index) {
       const on = apps.some((a) => a.name === k.name);
       const b = button(k.name, "chipbtn" + (on ? " on" : ""), on ? "check" : "plus", () => {
         const at = apps.findIndex((a) => a.name === k.name);
-        if (at >= 0) apps.splice(at, 1); else apps.push({ name: k.name, android: k.android, windows: k.windows });
+        if (at >= 0) apps.splice(at, 1); else apps.push({ name: k.name, android: k.android, windows: k.windows, linux: k.linux || [] });
         drawChips();
       });
-      b.title = [k.android.length ? "Android: " + k.android.join(", ") : "", k.windows.length ? "Windows: " + k.windows.join(", ") : ""].filter(Boolean).join(" · ");
+      b.title = [k.android.length ? "Android: " + k.android.join(", ") : "", k.windows.length ? "Windows: " + k.windows.join(", ") : "",
+        (k.linux || []).length ? "Linux: " + k.linux.join(", ") : ""].filter(Boolean).join(" · ");
       chips.appendChild(b);
     }
     for (const a of apps.filter((x) => !known.includes(x.name))) {
       const b = button(a.name, "chipbtn on", "check", () => { apps.splice(apps.indexOf(a), 1); drawChips(); });
-      b.title = [...a.android, ...a.windows].join(", ");
+      b.title = [...a.android, ...a.windows, ...(a.linux || [])].join(", ");
       chips.appendChild(b);
     }
   };
@@ -5910,13 +5965,16 @@ async function editProfile(index) {
   cAndroid.placeholder = "Android package, like com.example.game";
   const cWindows = el("input");
   cWindows.placeholder = "Windows program, like game.exe";
-  custom.append(cName, cAndroid, cWindows, button("Add", "ghost small", "plus", () => {
+  const cLinux = el("input");
+  cLinux.placeholder = "Linux program, like steam";
+  custom.append(cName, cAndroid, cWindows, cLinux, button("Add", "ghost small", "plus", () => {
     const n = cName.value.trim();
     const android = cAndroid.value.trim() ? [cAndroid.value.trim()] : [];
     const windows = cWindows.value.trim() ? [cWindows.value.trim().toLowerCase()] : [];
-    if (!n || (!android.length && !windows.length)) { toast("Type a name and a package or a program."); return; }
-    apps.push({ name: n, android, windows });
-    cName.value = cAndroid.value = cWindows.value = "";
+    const linux = cLinux.value.trim() ? [cLinux.value.trim().toLowerCase()] : [];
+    if (!n || (!android.length && !windows.length && !linux.length)) { toast("Type a name and a package or a program."); return; }
+    apps.push({ name: n, android, windows, linux });
+    cName.value = cAndroid.value = cWindows.value = cLinux.value = "";
     drawChips();
   }));
 
@@ -6487,7 +6545,7 @@ function renderUserPanel(u) {
     return;
   }
   const mine = overview.devices.filter((d) => d.user === u.username);
-  const phones = mine.filter((d) => !isPc(d));
+  const phones = mine.filter((d) => can(d, "focus"));
   const used = userUsage ? usageByUser(userUsage).find((x) => x.user === u.username) : null;
   const daily = used ? used.daily : [];
   const last = (n) => daily.slice(-n).reduce((a, v) => a + (v || 0), 0);
