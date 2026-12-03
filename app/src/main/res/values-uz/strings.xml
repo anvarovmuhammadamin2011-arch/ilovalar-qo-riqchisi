@@ -337,7 +337,7 @@
     <string name="uninstall_code_title">MBSI ni oʻchirish</string>
     <string name="uninstall_code_message">Bu telefon admin boshqaruvida. MBSI ni oʻchirish yoki toʻxtatish uchun admin bergan olti xonali kodni yozing.</string>
     <string name="uninstall_code_button">Oʻchirishga ruxsat olish</string>
-    <string name="uninstall_code_done">Tayyor. MBSI ni oʻchirish uchun Uninstall ni bosing.</string>
+    <string name="uninstall_code_done">Tayyor. MBSI ni oʻchirish uchun OK ni bosing.</string>
     <string name="protection_grant_all">Boshqarish uchun ruxsat berish</string>
     <string name="protection_grant_all_title">Telefonni boshqarish uchun ruxsat</string>
     <string name="protection_grant_all_body">Admin bu telefonni boshqarishi uchun MBSI ga quyidagilar kerak:\n\n• bildirishnomalar\n• MBSI xizmati (Accessibility)\n• blok xabarlarini koʻrsatish\n• fonda ishlash\n• admin kodi bilan oʻchirishdan himoya\n\nAndroid har birini alohida ekranda soʻraydi. MBSI ularni ketma ket ochadi. Har birini yoqib, orqaga qayting.</string>

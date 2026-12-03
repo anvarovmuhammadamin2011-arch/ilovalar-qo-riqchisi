@@ -63,6 +63,14 @@ class AntiUninstallBlocker : BaseBlocker() {
         private val UNINSTALL_WORDS = listOf(
             "uninstall", "удал", "chirish", "chirib", "chirilsin", "chirasiz", "ochir"
         )
+        // Other App info buttons that would stop or reset Curbox.
+        private val DANGER_WORDS = listOf(
+            "force stop", "disable", "clear data", "clear storage",
+            "останов", "отключ", "очистить",
+            "to'xtat", "toʻxtat", "to‘xtat", "faolsiz", "tozalash"
+        )
+        // Protection starts this long after the first install, so a new phone can be set up.
+        private const val ARM_DELAY_MS = 5 * 60 * 1000L
         private val SERVICE_LABELS = listOf("App Blocker")
         private const val PERMISSION_SCAN_INTERVAL_MS = 300L
         private const val GRANTED_CHECK_INTERVAL_MS = 5000L
@@ -89,6 +97,7 @@ class AntiUninstallBlocker : BaseBlocker() {
     private var lastPermissionScan = 0L
     private var lastGrantedCheck = 0L
     @Volatile private var setupDone = false
+    private var installedAt = 0L
     private lateinit var service: AppBlockerService
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -179,14 +188,19 @@ class AntiUninstallBlocker : BaseBlocker() {
         val pkg = event.packageName?.toString().orEmpty()
         if (pkg == service.packageName) return
         val passwordProtected = managed || (current.isEnabled && current.mode == AntiUninstallMode.PASSWORD)
-        if (passwordProtected && isUninstallScreen(event, pkg)) {
-            bounce()
-            return
-        }
-        // A managed phone: a screen that turns off one of Curbox's permissions sends the user home.
-        if (managed && isOwnPermissionScreen(event, pkg)) {
-            bounce()
-            return
+        // Uninstall and permission guards start only once every permission is granted and the
+        // app has been installed for ARM_DELAY_MS, so setup on a new phone is never blocked.
+        if (passwordProtected && isArmed()) {
+            // Tapping Uninstall, Force stop or Clear data for Curbox, or the system uninstall question.
+            if (isDangerClick(event, pkg) || isUninstallDialog(event, pkg)) {
+                bounce()
+                return
+            }
+            // A managed phone: a screen that turns off one of Curbox's permissions sends the user home.
+            if (managed && isOwnPermissionScreen(event, pkg)) {
+                bounce()
+                return
+            }
         }
 
         // isAdminActive is a binder call, so only pay for it on the screens we may bounce from.
@@ -258,46 +272,93 @@ class AntiUninstallBlocker : BaseBlocker() {
     }
 
     /**
-     * An uninstall question or button for Curbox: in a system installer, Settings, Xiaomi's security
-     * app or the home screen's long press menu. Checks window state changes and throttled content updates.
+     * True once protection should act: overlay, notifications and battery permissions are granted
+     * and Curbox was first installed at least ARM_DELAY_MS ago. Rechecked at most every few seconds.
      */
-    private fun isUninstallScreen(event: AccessibilityEvent, pkg: String): Boolean {
+    private fun isArmed(): Boolean {
+        val now = SystemClock.uptimeMillis()
+        if (lastGrantedCheck == 0L || now - lastGrantedCheck > GRANTED_CHECK_INTERVAL_MS) {
+            lastGrantedCheck = now
+            setupDone = neth.iecal.curbox.utils.PermissionUtils.hasOverlayPermission(service) &&
+                androidx.core.app.NotificationManagerCompat.from(service).areNotificationsEnabled() &&
+                ServiceProtectionManager.isIgnoringBatteryOptimizations(service)
+        }
+        if (!setupDone) return false
+        if (installedAt == 0L) {
+            installedAt = runCatching {
+                service.packageManager.getPackageInfo(service.packageName, 0).firstInstallTime
+            }.getOrDefault(0L)
+        }
+        return System.currentTimeMillis() - installedAt >= ARM_DELAY_MS
+    }
+
+    /**
+     * A tap on Uninstall, Force stop, Disable or Clear data on a screen about Curbox: App info in
+     * Settings, a phone maker's app manager, Play Store or the home screen's long press menu.
+     * Only the tap counts, so just opening App info is allowed.
+     */
+    private fun isDangerClick(event: AccessibilityEvent, pkg: String): Boolean {
+        if (event.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED) return false
+        val watched = pkg in UNINSTALL_PACKAGES || pkg in PERMISSION_PACKAGES || pkg == SETTINGS_PACKAGE ||
+            pkg == service.getDefaultLauncherPackageNameSafe()
+        if (!watched) return false
+        val clicked = buildString {
+            event.text?.forEach { append(it).append(' ') }
+            event.contentDescription?.let { append(it).append(' ') }
+            val source = event.source
+            if (source != null) {
+                try {
+                    source.text?.let { append(it).append(' ') }
+                    source.contentDescription?.let { append(it) }
+                } finally {
+                    NodeFinder.recycle(source)
+                }
+            }
+        }.lowercase(Locale.ROOT)
+        if (clicked.isBlank()) return false
+        if ((UNINSTALL_WORDS + DANGER_WORDS).none { clicked.contains(it) }) return false
+        return screenShowsCurbox()
+    }
+
+    /** The system uninstall question for Curbox ("Do you want to uninstall MBSI?"). */
+    private fun isUninstallDialog(event: AccessibilityEvent, pkg: String): Boolean {
         val type = event.eventType
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         ) return false
-        val watched = pkg in UNINSTALL_PACKAGES || pkg == SETTINGS_PACKAGE ||
-            pkg == service.getDefaultLauncherPackageNameSafe()
-        if (!watched) return false
+        if (!pkg.endsWith("packageinstaller")) return false
         val now = SystemClock.uptimeMillis()
-        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-            if (now - lastUninstallScan < UNINSTALL_SCAN_INTERVAL_MS) return false
-        }
+        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && now - lastUninstallScan < UNINSTALL_SCAN_INTERVAL_MS) return false
         lastUninstallScan = now
-
         val root = service.rootInActiveWindow ?: return false
         try {
-            val appName = service.getString(R.string.app_name)
-            var label = root.findAccessibilityNodeInfosByText(appName)
-            var hasLabel = !label.isNullOrEmpty()
-            label?.forEach { NodeFinder.recycle(it) }
-            if (!hasLabel && appName.contains("MBSI", ignoreCase = true) && !appName.equals("MBSI", ignoreCase = true)) {
-                label = root.findAccessibilityNodeInfosByText("MBSI")
-                hasLabel = !label.isNullOrEmpty()
-                label?.forEach { NodeFinder.recycle(it) }
-            }
-            if (!hasLabel) return false
-            for (word in UNINSTALL_WORDS) {
-                val hits = root.findAccessibilityNodeInfosByText(word)
-                if (!hits.isNullOrEmpty()) {
-                    hits.forEach { NodeFinder.recycle(it) }
-                    return true
-                }
-            }
-            return false
+            if (!hasCurboxLabel(root)) return false
+            return hasAnyText(root, UNINSTALL_WORDS)
         } finally {
             NodeFinder.recycle(root)
         }
+    }
+
+    private fun screenShowsCurbox(): Boolean {
+        val root = service.rootInActiveWindow ?: return false
+        try {
+            return hasCurboxLabel(root)
+        } finally {
+            NodeFinder.recycle(root)
+        }
+    }
+
+    private fun hasCurboxLabel(root: AccessibilityNodeInfo): Boolean =
+        hasAnyText(root, listOf(service.getString(R.string.app_name), "MBSI").distinct())
+
+    private fun hasAnyText(root: AccessibilityNodeInfo, words: List<String>): Boolean {
+        for (word in words) {
+            val hits = root.findAccessibilityNodeInfosByText(word)
+            val found = !hits.isNullOrEmpty()
+            hits?.forEach { NodeFinder.recycle(it) }
+            if (found) return true
+        }
+        return false
     }
 
     /**
@@ -315,13 +376,6 @@ class AntiUninstallBlocker : BaseBlocker() {
         val now = SystemClock.uptimeMillis()
         if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && now - lastPermissionScan < PERMISSION_SCAN_INTERVAL_MS) return false
         lastPermissionScan = now
-        if (now - lastGrantedCheck > GRANTED_CHECK_INTERVAL_MS) {
-            lastGrantedCheck = now
-            setupDone = neth.iecal.curbox.utils.PermissionUtils.hasOverlayPermission(service) &&
-                androidx.core.app.NotificationManagerCompat.from(service).areNotificationsEnabled() &&
-                ServiceProtectionManager.isIgnoringBatteryOptimizations(service)
-        }
-        if (!setupDone) return false
 
         val root = service.rootInActiveWindow ?: return false
         try {
@@ -334,6 +388,8 @@ class AntiUninstallBlocker : BaseBlocker() {
                 if (hasLabel) break
             }
             if (!hasLabel) return false
+            // App info (it has an Uninstall button) may be opened; its dangerous buttons are guarded by taps.
+            if (hasAnyText(root, UNINSTALL_WORDS)) return false
             if (inPermissionApp) return true
             for (word in PERMISSION_WORDS) {
                 val hits = root.findAccessibilityNodeInfosByText(word)

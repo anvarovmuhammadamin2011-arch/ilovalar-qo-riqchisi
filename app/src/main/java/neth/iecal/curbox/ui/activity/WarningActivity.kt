@@ -1251,12 +1251,7 @@ class WarningActivity : AppCompatActivity() {
                 override fun onReceive(context: Context?, intent: Intent?) {
                     if (isFinishing || isDestroyed) return
                     Toast.makeText(this@WarningActivity, R.string.uninstall_code_done, Toast.LENGTH_LONG).show()
-                    // Android's own app page, where Uninstall now works.
-                    startActivity(
-                        Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                    finish()
+                    lifecycleScope.launch { openSystemUninstall() }
                 }
             },
             null,
@@ -1264,6 +1259,33 @@ class WarningActivity : AppCompatActivity() {
             null,
             null
         )
+    }
+
+    /**
+     * After the right code: Android's own "Uninstall this app?" question. Device admin is removed
+     * a moment after the request, and Android refuses to remove an active admin, so wait for it.
+     * If the question cannot be opened, the app's page in Settings, where Uninstall now works.
+     */
+    private suspend fun openSystemUninstall() {
+        withContext(Dispatchers.Default) {
+            repeat(30) {
+                if (!neth.iecal.curbox.utils.AntiUninstallManager.isAdminActive(this@WarningActivity)) return@withContext
+                kotlinx.coroutines.delay(100L)
+            }
+        }
+        val uri = android.net.Uri.parse("package:$packageName")
+        val opened = runCatching {
+            startActivity(Intent(Intent.ACTION_DELETE, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.isSuccess
+        if (!opened) {
+            runCatching {
+                startActivity(
+                    Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        }
+        finish()
     }
 
     private fun goHome() {
