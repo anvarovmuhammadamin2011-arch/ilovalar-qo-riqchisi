@@ -935,8 +935,9 @@ public class CurboxAdmin {
             boolean pending = Boolean.TRUE.equals(device.get("pending"));
             logActivity(username, isNew && pending ? "device_pending" : "device_linked", str(device, "name"), "ok", device);
             if (isNew) {
+                String kind = isPc(platform) ? "computer" : "phone";
                 notifyAdmin("new_device", pending ? str(device, "name") + " is waiting for your approval."
-                    : str(device, "name") + " was linked by " + username + ".", device);
+                    : username + "'s " + kind + " was added: " + str(device, "name") + ".", device);
             }
 
             Map<String, Object> out = new LinkedHashMap<>();
@@ -1102,6 +1103,16 @@ public class CurboxAdmin {
                     if (key.matches("[a-zA-Z]{1,30}") && e.getValue() instanceof Boolean && report.size() < 12) report.put(key, e.getValue());
                 }
                 report.put("checkedAt", now);
+                Map<String, Object> before = device.get("protection") instanceof Map
+                    ? mapsOf(List.of(device.get("protection"))).get(0) : Map.of();
+                // Told once each time it turns bad, not at every report.
+                if (Boolean.FALSE.equals(report.get("standardAccount")) && !Boolean.FALSE.equals(before.get("standardAccount"))) {
+                    notifyAdmin("protection_risk", personName(device) + ": the person signed in is a Windows administrator"
+                        + " and could remove MBSI. Give them a standard account.", device);
+                }
+                if (Boolean.FALSE.equals(report.get("startupEntry"))) {
+                    notifyAdmin("protection_risk", personName(device) + ": MBSI's start up entry was removed and has been put back.", device);
+                }
                 device.put("protection", report);
                 changed = true;
             }
@@ -2985,6 +2996,7 @@ public class CurboxAdmin {
         NOTIFY_TYPES.put("sync_failed", false);
         NOTIFY_TYPES.put("time_request", true);
         NOTIFY_TYPES.put("install_request", true);
+        NOTIFY_TYPES.put("protection_risk", true);
     }
 
     /** {"new_device": {"panel": true, "toast": true}, ...}, with defaults for anything unset. */

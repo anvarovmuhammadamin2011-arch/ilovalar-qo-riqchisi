@@ -1111,7 +1111,9 @@ const UZ = {
   "Notifications": "Bildirishnomalar", "Mark all as read": "Hammasini o‘qilgan deb belgilash", "Nothing new.": "Yangi narsa yo‘q.",
   "Curbox service": "Curbox xizmati", "Block messages": "Blok xabarlari", "Background running": "Fonda ishlash", "Uninstall protection": "O‘chirishdan himoya",
   "Fully managed (device owner)": "To‘liq boshqariladi (device owner)", "Curbox for PC agent": "Curbox for PC agenti", "Usage helper": "Foydalanish yordamchisi",
-  "Website blocking (hosts file)": "Sayt bloklash (hosts fayli)", "Protection on this device": "Bu qurilmadagi himoya",
+  "Website blocking (hosts file)": "Sayt bloklash (hosts fayli)", "Browsers cannot skip blocked websites": "Brauzerlar bloklangan saytlarni aylanib o‘ta olmaydi",
+  "Starts with the computer": "Kompyuter bilan birga ishga tushadi", "The user has a standard Windows account (cannot remove MBSI)": "Foydalanuvchi oddiy Windows hisobida (MBSI ni o‘chira olmaydi)",
+  "A computer's protection is at risk": "Kompyuter himoyasi xavf ostida", "Protection on this device": "Bu qurilmadagi himoya",
   "Read from the device itself every few minutes.": "Har bir necha daqiqada qurilmaning o‘zidan o‘qiladi.", "Protection events": "Himoya hodisalari",
   "Links, approvals, removals and release attempts.": "Ulanishlar, tasdiqlar, olib tashlashlar va bo‘shatish urinishlari.", "Sync": "Sinxronlash", "Online now": "Hozir onlayn",
   "No report yet. Computers send one with their program list, about every 10 minutes.": "Hali ma’lumot yo‘q. Kompyuterlar uni dasturlar ro‘yxati bilan taxminan har 10 daqiqada yuboradi.",
@@ -1322,7 +1324,11 @@ const UZ = {
   "No group": "Guruhsiz", "Nothing found.": "Hech narsa topilmadi.",
   "6-digit code": "6 xonali kod", "Hidden": "Yashirin", "Make one": "Yaratish",
   "Show": "Ko‘rsatish", "Copy": "Nusxalash", "Copied.": "Nusxalandi.",
-  "The student signs in on the phone with the login and password. The 6-digit code removes the phone from management; your own code in Settings works too.": "O‘quvchi telefonda login va parol bilan kiradi. 6 xonali kod telefonni boshqaruvdan chiqaradi; Sozlamalardagi o‘z kodingiz ham ishlaydi.",
+  "The student signs in on the phone or computer with the login and password. The 6-digit code removes that device from management; your own code in Settings works too.": "O‘quvchi telefon yoki kompyuterda login va parol bilan kiradi. 6 xonali kod o‘sha qurilmani boshqaruvdan chiqaradi; Sozlamalardagi o‘z kodingiz ham ishlaydi.",
+  "On the computer, run MBSI-PC-Setup.exe as an administrator.": "Kompyuterda MBSI-PC-Setup.exe ni administrator sifatida ishga tushiring.",
+  "MBSI opens on the login form: type this login and password.": "MBSI login oynasi bilan ochiladi: shu login va parolni yozing.",
+  "The computer joins this user's devices. This 6-digit code takes it out of management, the same as on the phone.": "Kompyuter shu foydalanuvchining qurilmalariga qo‘shiladi. Uni boshqaruvdan chiqarish uchun telefondagidek shu 6 xonali kod ishlaydi.",
+  "No typing: put mbsi-link.txt next to the installer and the computer links to this user by itself. The file works for one day.": "Yozmasdan ulash: mbsi-link.txt ni o‘rnatuvchi yoniga qo‘ying, kompyuter shu foydalanuvchiga o‘zi ulanadi. Fayl bir kun amal qiladi.",
   "No own code yet: the code in Settings removes this user's phones.": "O‘z kodi hali yo‘q: bu foydalanuvchi telefonlarini Sozlamalardagi kod chiqaradi.",
   "Full name": "Ism familiya", "Like Ali Valiyev": "Masalan, Ali Valiyev", "Like IT-1": "Masalan, IT-1",
   "Empty: made from the surname": "Bo‘sh qolsa: familiyadan yasaladi", "Empty: a random one": "Bo‘sh qolsa: tasodifiy",
@@ -1390,7 +1396,9 @@ const UZ_PATTERNS = [
   [/^(\d+) unread notifications$/, "$1 ta o‘qilmagan bildirishnoma"], [/^Last seen (.+)$/, "Oxirgi marta $1"], [/^Checked (.+)\.$/, "Tekshirildi: $1."],
   [/^Login: (.+)$/, "Login: $1"], [/^Code is set on (.+)$/, "Kod o‘rnatilgan: $1"], [/^New password for (.+?)(\?)?$/, "$1 uchun yangi parol$2"],
   [/^(\d+) devices$/, "$1 ta qurilma"], [/^(.+) · Curbox for PC$/, "$1 · Curbox for PC"],
-  [/^(.+) was linked by (.+)\.$/, "$1 ni $2 uladi."], [/^(.+) is waiting for your approval\.$/, "$1 tasdiqlashingizni kutmoqda."],
+  [/^(.+) was linked by (.+)\.$/, "$1 ni $2 uladi."],
+  [/^(.+)'s computer was added: (.+)\.$/, "$1ning kompyuteri qo‘shildi: $2."], [/^(.+): the person signed in is a Windows administrator and could remove MBSI\. Give them a standard account\.$/, "$1: kirgan foydalanuvchi Windows administratori, u MBSI ni o‘chirib yuborishi mumkin. Unga oddiy (Standard) hisob bering."],
+  [/^(.+): MBSI's start up entry was removed and has been put back\.$/, "$1: MBSI ning avtomatik ishga tushishi o‘chirilgan edi, qayta tiklandi."], [/^(.+)'s phone was added: (.+)\.$/, "$1ning telefoni qo‘shildi: $2."], [/^(.+) is waiting for your approval\.$/, "$1 tasdiqlashingizni kutmoqda."],
   [/^(.+) has been offline for over 10 minutes\.$/, "$1 10 daqiqadan ko‘p oflayn."], [/^New app on (.+): (.+)$/, "$1 da yangi ilova: $2"],
   [/^(\d+) new apps on (.+)\.$/, "$2 da $1 ta yangi ilova."], [/^(.+) reached today's limit of (\d+) minutes\.$/, "$1 bugungi $2 daqiqalik limitga yetdi."],
   [/^(.+) could not reach this computer (\d+) times in a row before it got through\.$/, "$1 ulanishdan oldin bu kompyuterga ketma ket $2 marta ulana olmadi."],
@@ -1516,12 +1524,25 @@ function can(d, feature) { return !isPc(d) || (d.features || []).includes(featur
 function knownKeys(k, d) { return (isPc(d) ? k[d.platform] : k.android) || []; }
 
 let toastTimer = 0;
-function toast(text) {
+function toast(text, ms) {
   const t = $("toast");
   t.textContent = text;
   t.classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove("show"), 2400);
+  toastTimer = setTimeout(() => t.classList.remove("show"), ms || 2400);
+}
+
+// Notification ids already seen in this tab; null until the first overview, which only
+// records them, so opening the panel does not replay old news.
+let seenNotes = null;
+function announceNewDevices() {
+  const notes = overview.notifications || [];
+  if (seenNotes === null) { seenNotes = new Set(notes.map((n) => n.id)); return; }
+  for (const n of notes) {
+    if (seenNotes.has(n.id)) continue;
+    seenNotes.add(n.id);
+    if (n.type === "new_device" && !n.read) toast(tr(n.text), 8000);
+  }
 }
 
 /**
@@ -1797,6 +1818,7 @@ async function refresh() {
     }
   }
   if (!overview) return;
+  announceNewDevices();
   $("adminChip").replaceChildren(document.createTextNode(overview.adminUser), el("span", "chev", "▾"));
   renderBell();
   const navAlerts = document.querySelector('#nav a[data-page="alerts"]');
@@ -1930,6 +1952,59 @@ function pcDownloads(address) {
   return wrap;
 }
 
+/** This server's address as computers reach it. */
+function serverBase() {
+  const a = (overview.addresses || [])[0] || location.host;
+  return /^https?:\/\//.test(a) ? a : "http://" + a;
+}
+
+/** Makes a link key for the user and saves it as mbsi-link.txt. */
+async function downloadLinkFile(username, days, base) {
+  const { status, data } = await api("/api/admin/link-key", { username, days });
+  if (status !== 200) { toast(tr("Could not make the link file. Try again.")); return; }
+  const lines = [
+    "# MBSI ulash fayli: uni fleshkada MBSI-PC-Setup.exe bilan bir papkaga qo'ying.",
+    "# Har bir kompyuter " + data.username + " foydalanuvchisiga o'zi ulanadi. " + new Date(data.expiresAt).toLocaleDateString(LOCALE) + " gacha amal qiladi.",
+    "# Ehtiyot bo'ling: bu fayl qo'lida bor odam shu foydalanuvchiga kompyuter qo'sha oladi.",
+    "server=" + base,
+    "key=" + data.key
+  ];
+  const a = el("a");
+  a.href = URL.createObjectURL(new Blob([lines.join("\r\n") + "\r\n"], { type: "text/plain;charset=utf-8" }));
+  a.download = "mbsi-link.txt";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  toast(tr("Saved mbsi-link.txt"));
+  refresh();
+}
+
+/**
+ * "Add a computer" on a user: the computer signs in with this same account, so the login,
+ * password and 6-digit code are the user's own. Or, with no typing, a link file for the user.
+ */
+function addPcDialog(u) {
+  const body = el("div", "stack");
+  const creds = el("div", "ucreds");
+  creds.append(
+    credBox("Login", u.username, {}),
+    credBox("Password", u.password || "", { secret: true, empty: "Hidden" }),
+    credBox("6-digit code", u.releaseCode || "", { empty: "Not set" }));
+  const ol = el("ol", "steps muted small");
+  ol.append(
+    el("li", "", "On the computer, run MBSI-PC-Setup.exe as an administrator."),
+    el("li", "", "MBSI opens on the login form: type this login and password."),
+    el("li", "", "The computer joins this user's devices. This 6-digit code takes it out of management, the same as on the phone.")
+  );
+  const links = el("div", "inline wrap");
+  links.append(
+    button("Windows installer", "ghost small", "apps", () => window.open(serverBase() + "/download/mbsi-pc.exe", "_blank", "noopener")),
+    button("Download mbsi-link.txt", "ghost small", "apps", () => downloadLinkFile(u.username, 1, serverBase())));
+  body.append(creds, ol, el("p", "tiny muted", "No typing: put mbsi-link.txt next to the installer and the computer links to this user by itself. The file works for one day."), links);
+  modal({ title: tr("Add a computer") + " · " + userName(u), body, confirmText: "Close", wide: true });
+}
+
 /**
  * Many computers from one USB drive: mbsi-link.txt next to the installer links each computer
  * to the chosen user by itself. The key is shown only in the downloaded file.
@@ -1947,26 +2022,9 @@ function linkFileBox(base) {
   daysSel.setAttribute("aria-label", tr("Valid for"));
   daysSel.replaceChildren(...[[1, "1 day"], [7, "7 days"], [30, "30 days"]].map(([d, t]) => new Option(tr(t), d)));
   daysSel.value = "7";
-  row.append(userSel, daysSel, button("Download mbsi-link.txt", "small", "apps", async () => {
+  row.append(userSel, daysSel, button("Download mbsi-link.txt", "small", "apps", () => {
     if (!userSel.value) { toast(tr("Add a user first.")); return; }
-    const { status, data } = await api("/api/admin/link-key", { username: userSel.value, days: Number(daysSel.value) });
-    if (status !== 200) { toast(tr("Could not make the link file. Try again.")); return; }
-    const lines = [
-      "# MBSI ulash fayli: uni fleshkada MBSI-PC-Setup.exe bilan bir papkaga qo'ying.",
-      "# Har bir kompyuter " + data.username + " foydalanuvchisiga o'zi ulanadi. " + new Date(data.expiresAt).toLocaleDateString(LOCALE) + " gacha amal qiladi.",
-      "# Ehtiyot bo'ling: bu fayl qo'lida bor odam shu foydalanuvchiga kompyuter qo'sha oladi.",
-      "server=" + base,
-      "key=" + data.key
-    ];
-    const a = el("a");
-    a.href = URL.createObjectURL(new Blob([lines.join("\r\n") + "\r\n"], { type: "text/plain;charset=utf-8" }));
-    a.download = "mbsi-link.txt";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-    toast(tr("Saved mbsi-link.txt"));
-    refresh();
+    downloadLinkFile(userSel.value, Number(daysSel.value), base);
   }));
   box.appendChild(row);
   const keys = overview.linkKeys || [];
@@ -3152,7 +3210,7 @@ async function updateAlerts() {
   }
   for (const n of overview.notifications) {
     const kind = n.type === "limit_reached" || n.type === "time_request" ? "limits" : n.type === "new_app" || n.type === "install_request" ? "apps" : "devices";
-    const loud = n.type === "offline_day" || n.type === "network_off";
+    const loud = n.type === "offline_day" || n.type === "network_off" || n.type === "protection_risk";
     items.push({ t: n.t, kind, sev: loud ? "high" : n.type === "offline" || n.type === "sync_failed" ? "warn" : "info", icon: NOTIFY_ICONS[n.type] || "bell",
       text: n.text, sub: [tr(NOTIFY_LABELS[n.type] || ""), logTime(n.t)].filter(Boolean).join(" · "), unread: !n.read || alertUnread.has(n.id),
       hash: n.type === "time_request" ? "#/screentime" : n.device ? "#/devices/" + encodeURIComponent(n.device) : "" });
@@ -6133,9 +6191,10 @@ const NOTIFY_LABELS = {
   limit_reached: "Daily limit reached",
   sync_failed: "Device could not reach this computer",
   time_request: "A child asks for more time",
-  install_request: "A child wants to install an app"
+  install_request: "A child wants to install an app",
+  protection_risk: "A computer's protection is at risk"
 };
-const NOTIFY_ICONS = { new_device: "devices", offline: "offline", offline_day: "offline", network_off: "offline", new_app: "sparkle", limit_reached: "clock", sync_failed: "link", time_request: "clock", install_request: "apps" };
+const NOTIFY_ICONS = { new_device: "devices", offline: "offline", offline_day: "offline", network_off: "offline", new_app: "sparkle", limit_reached: "clock", sync_failed: "link", time_request: "clock", install_request: "apps", protection_risk: "shield" };
 let bellOpen = false;
 
 function renderBell() {
@@ -6217,7 +6276,10 @@ const PROTECTION_LABELS = {
   deviceOwner: "Fully managed (device owner)",
   agent: "Curbox for PC agent",
   usageHelper: "Usage helper",
-  hostsFile: "Website blocking (hosts file)"
+  hostsFile: "Website blocking (hosts file)",
+  browserDns: "Browsers cannot skip blocked websites",
+  startupEntry: "Starts with the computer",
+  standardAccount: "The user has a standard Windows account (cannot remove MBSI)"
 };
 const PROTECTION_ACTIONS = new Set(["device_linked", "device_pending", "device_approved", "device_removed", "device_released",
   "device_released_by_code", "release_attempt", "new_app_policy"]);
@@ -6633,7 +6695,9 @@ function renderUserPanel(u) {
   meta.appendChild(el("span", "muted small", (mine.length === 1 ? "1 " + tr("device") : mine.length + " " + tr("devices")) + (names ? " · " + names : "")
     + (u.createdAt ? " · " + tr("Added") + " " + dayText(new Date(u.createdAt), false, true) : "")));
   info.append(title, meta);
-  head.append(el("div", "avatar", userInitials(u)), info, button("Edit", "ghost small", "edit", () => editUserDialog(u)));
+  head.append(el("div", "avatar", userInitials(u)), info,
+    button("Add a computer", "ghost small", "devices", () => addPcDialog(u)),
+    button("Edit", "ghost small", "edit", () => editUserDialog(u)));
 
   const creds = el("div", "ucreds");
   creds.append(
@@ -6641,7 +6705,7 @@ function renderUserPanel(u) {
     credBox("Password", u.password || "", { secret: true, empty: "Hidden", action: ["New", () => regenerate(u, "password")] }),
     credBox("6-digit code", u.releaseCode || "", { empty: "Not set", action: [u.releaseCode ? "New" : "Make one", () => regenerate(u, "code")] }));
   const credNote = el("p", "tiny muted", u.releaseCode
-    ? "The student signs in on the phone with the login and password. The 6-digit code removes the phone from management; your own code in Settings works too."
+    ? "The student signs in on the phone or computer with the login and password. The 6-digit code removes that device from management; your own code in Settings works too."
     : "No own code yet: the code in Settings removes this user's phones.");
 
   const online = mine.filter((d) => d.online);

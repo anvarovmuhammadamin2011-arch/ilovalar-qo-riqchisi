@@ -90,6 +90,28 @@ interface PcOs {
     /** Front programs that mean nobody is using the computer (lock screen, sign in). */
     Set<String> idleFrontPrograms();
 
+    /**
+     * With admin rights: browsers resolve names through the system, which reads the hosts
+     * file, instead of their own "secure DNS" that would skip blocked websites. Off (false)
+     * removes these browser rules again. True when they are in place.
+     */
+    default boolean browserPolicies(boolean on) {
+        return false;
+    }
+
+    /** With admin rights: true when the agent's start up entry exists; else it is made again. */
+    default boolean repairAgentService(String appPath, Path agentDir) {
+        return true;
+    }
+
+    /**
+     * True when a signed in user is an administrator of this computer, and so could stop or
+     * remove MBSI; null when it cannot be told.
+     */
+    default Boolean adminSignedIn(Set<String> users) {
+        return null;
+    }
+
     static PcOs current() {
         String name = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         if (name.startsWith("windows")) return PcWindows.INSTANCE;

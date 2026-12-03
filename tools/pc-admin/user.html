@@ -107,6 +107,7 @@
     </div>
     <div id="signinError" class="error"></div>
     <button class="primary" id="signinBtn">Sign in and protect this computer</button>
+    <div class="center" style="margin-top:14px"><button class="link" id="adminLink" type="button">This is the admin's computer</button></div>
   </section>
 
   <!-- Waiting for Windows permission, failure, done -->
@@ -219,7 +220,9 @@ const UZ = {
   "This computer is managed by your admin. To stop that, type the six digit code from your admin. Your admin's computer checks it.": "Bu kompyuter admin boshqaruvida. Buni to‘xtatish uchun admindan olgan olti xonali kodni yozing. Kodni admin kompyuteri tekshiradi.",
   "A Windows administrator account can still stop Curbox for PC. Your admin sees this computer go offline when that happens.": "Windows administrator hisobi baribir Curbox for PC ni to‘xtata oladi. Shunda admin bu kompyuterni oflayn deb ko‘radi.",
   "Only your admin can change these rules.": "Bu qoidalarni faqat admin o‘zgartira oladi.", "Like 192.168.1.94:8787": "Masalan 192.168.1.94:8787",
-  "Six digit code": "Olti xonali kod", "Language": "Til"
+  "Six digit code": "Olti xonali kod", "Language": "Til",
+  "This is the admin's computer": "Bu admin kompyuteri",
+  "Open the admin panel on this computer instead of signing in as a user?": "Foydalanuvchi sifatida kirish o‘rniga shu kompyuterda admin panel ochilsinmi?"
 };
 const UZ_PATTERNS = [
   [/^That code is not right\. Tries left: (\d+)\.$/, "Kod noto‘g‘ri. Qolgan urinishlar: $1."],
@@ -335,12 +338,17 @@ async function refresh() {
   }
 }
 
-$("chooseAdmin").onclick = async () => {
+async function chooseAdmin(errorBox) {
   const { status, data } = await call("/local/choose", { role: "admin" });
   if (status === 200 && data.next) setTimeout(() => { location.href = data.next; }, 1200);
   if (status === 409) {
-    $("chooseError").textContent = "This computer is managed by an admin. Open Curbox for PC, choose Leave management and type your admin's code first.";
+    $(errorBox).textContent = "This computer is managed by an admin. Open Curbox for PC, choose Leave management and type your admin's code first.";
   }
+}
+$("chooseAdmin").onclick = () => chooseAdmin("chooseError");
+// The sign in form is the first screen; only the admin's own computer needs this link.
+$("adminLink").onclick = () => {
+  if (confirm(tr("Open the admin panel on this computer instead of signing in as a user?"))) chooseAdmin("signinError");
 };
 
 $("releaseBtn").onclick = async () => {

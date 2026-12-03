@@ -215,6 +215,83 @@ final class PcWindows implements PcOs {
         CurboxAdmin.runQuietly("schtasks", "/Run", "/TN", TASK_NAME);
     }
 
+    /** Chromium browsers read the same policy name, each under its own key. */
+    static final String[] CHROMIUM_POLICY_KEYS = {
+        "HKLM\\SOFTWARE\\Policies\\Google\\Chrome",
+        "HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge",
+        "HKLM\\SOFTWARE\\Policies\\BraveSoftware\\Brave",
+        "HKLM\\SOFTWARE\\Policies\\YandexBrowser",
+        "HKLM\\SOFTWARE\\Policies\\Opera Software\\Opera",
+    };
+    static final String FIREFOX_DOH_KEY = "HKLM\\SOFTWARE\\Policies\\Mozilla\\Firefox\\DNSOverHTTPS";
+
+    @Override
+    public boolean browserPolicies(boolean on) {
+        boolean ok = true;
+        for (String key : CHROMIUM_POLICY_KEYS) {
+            if (on) ok &= CurboxAdmin.runQuietly("reg", "add", key, "/v", "DnsOverHttpsMode", "/t", "REG_SZ", "/d", "off", "/f") == 0;
+            else CurboxAdmin.runQuietly("reg", "delete", key, "/v", "DnsOverHttpsMode", "/f");
+        }
+        for (String value : new String[] {"Enabled", "Locked"}) {
+            if (on) ok &= CurboxAdmin.runQuietly("reg", "add", FIREFOX_DOH_KEY, "/v", value, "/t", "REG_DWORD",
+                "/d", "Enabled".equals(value) ? "0" : "1", "/f") == 0;
+            else CurboxAdmin.runQuietly("reg", "delete", FIREFOX_DOH_KEY, "/v", value, "/f");
+        }
+        return on && ok;
+    }
+
+    /** A deleted start up task comes back, so ending the agent once does not end it for good. */
+    @Override
+    public boolean repairAgentService(String appPath, Path agentDir) {
+        boolean ok = true;
+        if (CurboxAdmin.runQuietly("schtasks", "/Query", "/TN", TASK_NAME) != 0) {
+            ok = false;
+            try {
+                Path xml = agentDir.resolve("agent-task.xml");
+                writeUtf16(xml, taskXml(appPath));
+                CurboxAdmin.runQuietly("schtasks", "/Create", "/TN", TASK_NAME, "/XML", xml.toString(), "/F");
+                System.out.println("Start up task was missing; made it again.");
+            } catch (IOException e) {
+                System.out.println("Could not make the start up task again: " + e);
+            }
+        }
+        if (CurboxAdmin.runQuietly("schtasks", "/Query", "/TN", HELPER_TASK) != 0) {
+            ok = false;
+            setUpHelper(appPath);
+        }
+        return ok;
+    }
+
+    /** Members of the Administrators group (found by SID, so any Windows language), lower case. */
+    static final String ADMINS_SCRIPT = String.join("\n",
+        "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
+        "$name = (New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544').Translate([Security.Principal.NTAccount]).Value.Split('\\')[-1]",
+        "$g = [ADSI](\"WinNT://./\" + $name + \",group\")",
+        "$g.psbase.Invoke('Members') | ForEach-Object { $_.GetType().InvokeMember('Name', 'GetProperty', $null, $_, $null) }");
+
+    @Override
+    public Boolean adminSignedIn(Set<String> users) {
+        if (users.isEmpty()) return false;
+        String encoded = Base64.getEncoder().encodeToString(ADMINS_SCRIPT.getBytes(StandardCharsets.UTF_16LE));
+        try {
+            Process p = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive",
+                "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded).redirectErrorStream(true).start();
+            byte[] out = p.getInputStream().readAllBytes();
+            if (!p.waitFor(30, TimeUnit.SECONDS) || p.exitValue() != 0) return null;
+            Set<String> admins = new java.util.HashSet<>();
+            for (String line : new String(out, StandardCharsets.UTF_8).split("\\r?\\n")) {
+                String key = PcUser.userKey(line.replace("﻿", ""));
+                if (!key.isEmpty()) admins.add(key);
+            }
+            if (admins.isEmpty()) return null;
+            for (String user : users) if (admins.contains(user)) return true;
+            return false;
+        } catch (Exception e) {
+            System.out.println("Could not read the Administrators group: " + e);
+            return null;
+        }
+    }
+
     static String taskXml(String exe) {
         String command = exe.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
         return "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n"

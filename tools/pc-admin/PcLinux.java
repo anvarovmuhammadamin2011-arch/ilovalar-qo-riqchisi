@@ -315,6 +315,77 @@ final class PcLinux implements PcOs {
         CurboxAdmin.runQuietly("systemctl", "start", SERVICE);
     }
 
+    /** Chromium browsers read every file in their managed policy folder; MBSI writes only its own. */
+    static final String[] CHROMIUM_POLICY_DIRS = {
+        "/etc/opt/chrome/policies/managed", "/etc/chromium/policies/managed", "/etc/chromium-browser/policies/managed",
+        "/etc/opt/edge/policies/managed", "/etc/brave/policies/managed", "/etc/opt/yandex/browser/policies/managed",
+    };
+    static final String POLICY_FILE = "mbsi.json";
+
+    @Override
+    public boolean browserPolicies(boolean on) {
+        boolean ok = true;
+        for (String dir : CHROMIUM_POLICY_DIRS) {
+            Path file = Paths.get(dir, POLICY_FILE);
+            try {
+                if (on) {
+                    Files.createDirectories(file.getParent());
+                    Files.write(file, "{\"DnsOverHttpsMode\": \"off\"}\n".getBytes(StandardCharsets.UTF_8));
+                    Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+                } else {
+                    Files.deleteIfExists(file);
+                }
+            } catch (IOException e) {
+                ok = false;
+            }
+        }
+        // Firefox has one shared policies file; it is left alone when someone else wrote it.
+        Path firefox = Paths.get("/etc/firefox/policies/policies.json");
+        String ours = "{\"policies\": {\"DNSOverHTTPS\": {\"Enabled\": false, \"Locked\": true}}}\n";
+        try {
+            boolean mine = Files.exists(firefox) && new String(Files.readAllBytes(firefox), StandardCharsets.UTF_8).equals(ours);
+            if (on && (mine || !Files.exists(firefox))) {
+                Files.createDirectories(firefox.getParent());
+                Files.write(firefox, ours.getBytes(StandardCharsets.UTF_8));
+            } else if (!on && mine) {
+                Files.delete(firefox);
+            }
+        } catch (IOException e) {
+            ok = false;
+        }
+        return on && ok;
+    }
+
+    @Override
+    public boolean repairAgentService(String appPath, Path agentDir) {
+        boolean ok = true;
+        if (!Files.exists(SERVICE_FILE)) {
+            ok = false;
+            installAgentService(appPath, agentDir);
+        } else if (CurboxAdmin.runQuietly("systemctl", "is-enabled", "--quiet", SERVICE) != 0) {
+            ok = false;
+            CurboxAdmin.runQuietly("systemctl", "enable", SERVICE);
+        }
+        if (!Files.exists(AUTOSTART_FILE)) {
+            ok = false;
+            setUpHelper(appPath);
+        }
+        return ok;
+    }
+
+    /** sudo, wheel and admin are the groups that may run anything as root on common systems. */
+    @Override
+    public Boolean adminSignedIn(Set<String> users) {
+        for (String user : users) {
+            String groups = run("id", "-nG", user);
+            if (groups.isEmpty()) return null;
+            for (String g : groups.trim().split("\\s+")) {
+                if (g.equals("sudo") || g.equals("wheel") || g.equals("admin")) return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Only root may read the agent's folder; users may pass through it to the public folder
      * and read that. The service's UMask keeps new files private.

@@ -332,8 +332,12 @@ final class PcUser {
     static HttpServer setupServer;
 
     /** Opens the Admin or User choice. [note] instead starts at sign in and says why. */
+    /**
+     * Opens straight on the login form: on a school computer the person in front of it is a
+     * user. The admin's own computer is picked with a small link under the form.
+     */
     static void runSetup(String note) {
-        startSetup(note == null ? "choose" : "signin", note == null ? "" : note, true);
+        startSetup("signin", note == null ? "" : note, true);
     }
 
     static void startSetup(String status, String note, boolean openWindow) {
@@ -859,6 +863,39 @@ final class PcUser {
 
     static volatile String helperKey = null;
     static volatile boolean helpersOk = true;
+
+    // ------------------------------------------------------------ guard (agent side)
+
+    static final long GUARD_MS = 10 * 60_000L;
+    /** Last answers of guard(); null until it has run or when the system could not tell. */
+    static volatile Boolean browserDnsOk = null;
+    static volatile Boolean startupOk = null;
+    static volatile Boolean standardAccount = null;
+
+    /**
+     * Keeps a linked computer protected: browsers use the hosts file, the start up entries
+     * that a Windows admin could delete come back, and the admin hears when the person at
+     * the computer is a Windows administrator (who could remove MBSI altogether).
+     */
+    static void guard() {
+        boolean linked;
+        synchronized (AGENT_LOCK) {
+            linked = link != null;
+        }
+        if (!linked || !CurboxAdmin.PACKAGED || DRY_RUN) return;
+        browserDnsOk = os().browserPolicies(true);
+        startupOk = os().repairAgentService(CurboxAdmin.APP_PATH, agentDir());
+        Boolean admin = os().adminSignedIn(os().signedInUsers());
+        standardAccount = admin == null ? null : !admin;
+    }
+
+    /** After the admin removes or releases this computer: browsers go back to their own settings. */
+    static void unguard() {
+        browserDnsOk = null;
+        startupOk = null;
+        standardAccount = null;
+        if (CurboxAdmin.PACKAGED && !DRY_RUN) os().browserPolicies(false);
+    }
     static volatile long agentStartedMs = 0L;
     static volatile long lastHelperStartMs = 0L;
     static final Map<String, Long> helperSeen = new ConcurrentHashMap<>();
@@ -1105,6 +1142,7 @@ final class PcUser {
             Files.deleteIfExists(linkFile());
             markManaged(false);
             PcFeatures.unlinked();
+            unguard();
             applyRules();
             syncState = "removed";
             System.out.println("Released with the admin's code; blocks lifted.");
@@ -1170,6 +1208,7 @@ final class PcUser {
         timer.scheduleWithFixedDelay(() -> safely("enforce", PcUser::enforce), 1000, ENFORCE_MS, TimeUnit.MILLISECONDS);
         timer.scheduleWithFixedDelay(() -> safely("schedules", PcUser::applyRules), 30, 30, TimeUnit.SECONDS);
         timer.scheduleWithFixedDelay(() -> safely("helpers", PcUser::checkHelpers), HELPER_CHECK_MS, HELPER_CHECK_MS, TimeUnit.MILLISECONDS);
+        timer.scheduleWithFixedDelay(() -> safely("guard", PcUser::guard), 20_000L, GUARD_MS, TimeUnit.MILLISECONDS);
         System.out.println("Agent running. Linked: " + (link != null) + ". Hosts: " + hostsFile());
     }
 
@@ -1223,6 +1262,9 @@ final class PcUser {
             protection.put("agent", true);
             protection.put("usageHelper", helpersOk);
             protection.put("hostsFile", hostsOk);
+            if (browserDnsOk != null) protection.put("browserDns", browserDnsOk);
+            if (startupOk != null) protection.put("startupEntry", startupOk);
+            if (standardAccount != null) protection.put("standardAccount", standardAccount);
             body.put("protection", protection);
         }
         if (failedSyncs > 0) body.put("failedSyncs", failedSyncs);
@@ -1251,6 +1293,7 @@ final class PcUser {
             Files.deleteIfExists(linkFile());
             markManaged(false);
             PcFeatures.unlinked();
+            unguard();
             applyRules();
             syncState = "removed";
             System.out.println("Removed by the admin; blocks lifted.");
