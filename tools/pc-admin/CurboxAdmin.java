@@ -692,6 +692,9 @@ public class CurboxAdmin {
                     case "/download/mbsi-linux.tar.gz":
                         downloadPc(ex, PC_DOWNLOADS[2]);
                         return;
+                    case "/download/mbsi-mac.tar.gz":
+                        downloadPc(ex, PC_DOWNLOADS[3]);
+                        return;
                     case "/download":
                     case "/download/":
                         downloadPage(ex);
@@ -2361,6 +2364,10 @@ public class CurboxAdmin {
             String k = key.toLowerCase(Locale.ROOT);
             return LINUX_NAME.matcher(k).matches() ? k : "";
         }
+        if ("mac".equals(platform)) {
+            String k = key.toLowerCase(Locale.ROOT);
+            return MAC_NAME.matcher(k).matches() ? k : "";
+        }
         return key.matches("[A-Za-z0-9_.]{1,200}") ? key : "";
     }
 
@@ -2968,6 +2975,7 @@ public class CurboxAdmin {
         String p = app.toLowerCase(Locale.ROOT);
         if ("windows".equals(platform)) return PcWindows.ESSENTIAL.contains(p);
         if ("linux".equals(platform)) return PcLinux.ESSENTIAL.contains(p);
+        if ("mac".equals(platform)) return PcMac.ESSENTIAL.contains(p);
         return p.startsWith("neth.iecal.curbox") || ANDROID_ESSENTIAL.contains(p)
             || p.contains("launcher") || p.contains("inputmethod") || p.endsWith(".keyboard");
     }
@@ -3349,33 +3357,36 @@ public class CurboxAdmin {
     static final Pattern EXE_NAME = Pattern.compile("[a-z0-9 ._()+-]{1,80}\\.exe");
     /** A Linux program as the agent matches it: the file name of what runs, in lower case. */
     static final Pattern LINUX_NAME = Pattern.compile("[a-z0-9][a-z0-9._+-]{0,79}");
+    /** A Mac program as the agent matches it: the name of its .app (or file), in lower case; may have spaces. */
+    static final Pattern MAC_NAME = Pattern.compile("[a-z0-9][a-z0-9 ._()+-]{0,79}");
 
     /** Common apps with their Android packages, Windows and Linux programs, so a profile names them once. */
     static final List<Map<String, Object>> KNOWN_APPS = new ArrayList<>();
     static {
-        knownApp("TikTok", List.of("com.zhiliaoapp.musically", "com.ss.android.ugc.trill"), List.of("tiktok.exe"), List.of());
-        knownApp("Instagram", List.of("com.instagram.android", "com.instagram.lite"), List.of(), List.of());
-        knownApp("YouTube", List.of("com.google.android.youtube", "com.google.android.apps.youtube.music"), List.of(), List.of());
-        knownApp("Telegram", List.of("org.telegram.messenger", "org.telegram.messenger.web", "org.thunderdog.challegram"), List.of("telegram.exe"), List.of("telegram-desktop", "telegram"));
-        knownApp("WhatsApp", List.of("com.whatsapp", "com.whatsapp.w4b"), List.of("whatsapp.exe"), List.of());
-        knownApp("Facebook", List.of("com.facebook.katana", "com.facebook.lite"), List.of(), List.of());
-        knownApp("Snapchat", List.of("com.snapchat.android"), List.of(), List.of());
-        knownApp("Discord", List.of("com.discord"), List.of("discord.exe"), List.of("discord"));
-        knownApp("Roblox", List.of("com.roblox.client"), List.of("robloxplayerbeta.exe"), List.of());
-        knownApp("Minecraft", List.of("com.mojang.minecraftpe"), List.of("minecraft.exe", "minecraftlauncher.exe"), List.of("minecraft-launcher"));
-        knownApp("PUBG Mobile", List.of("com.tencent.ig", "com.pubg.imobile"), List.of("tslgame.exe"), List.of());
-        knownApp("Free Fire", List.of("com.dts.freefireth", "com.dts.freefiremax"), List.of(), List.of());
-        knownApp("Steam", List.of(), List.of("steam.exe"), List.of("steam"));
-        knownApp("Netflix", List.of("com.netflix.mediaclient"), List.of(), List.of());
-        knownApp("Chrome", List.of("com.android.chrome"), List.of("chrome.exe"), List.of("chrome", "chromium"));
+        knownApp("TikTok", List.of("com.zhiliaoapp.musically", "com.ss.android.ugc.trill"), List.of("tiktok.exe"), List.of(), List.of());
+        knownApp("Instagram", List.of("com.instagram.android", "com.instagram.lite"), List.of(), List.of(), List.of());
+        knownApp("YouTube", List.of("com.google.android.youtube", "com.google.android.apps.youtube.music"), List.of(), List.of(), List.of());
+        knownApp("Telegram", List.of("org.telegram.messenger", "org.telegram.messenger.web", "org.thunderdog.challegram"), List.of("telegram.exe"), List.of("telegram-desktop", "telegram"), List.of("telegram", "telegram desktop"));
+        knownApp("WhatsApp", List.of("com.whatsapp", "com.whatsapp.w4b"), List.of("whatsapp.exe"), List.of(), List.of("whatsapp"));
+        knownApp("Facebook", List.of("com.facebook.katana", "com.facebook.lite"), List.of(), List.of(), List.of());
+        knownApp("Snapchat", List.of("com.snapchat.android"), List.of(), List.of(), List.of());
+        knownApp("Discord", List.of("com.discord"), List.of("discord.exe"), List.of("discord"), List.of("discord"));
+        knownApp("Roblox", List.of("com.roblox.client"), List.of("robloxplayerbeta.exe"), List.of(), List.of("roblox", "robloxplayer"));
+        knownApp("Minecraft", List.of("com.mojang.minecraftpe"), List.of("minecraft.exe", "minecraftlauncher.exe"), List.of("minecraft-launcher"), List.of("minecraft"));
+        knownApp("PUBG Mobile", List.of("com.tencent.ig", "com.pubg.imobile"), List.of("tslgame.exe"), List.of(), List.of());
+        knownApp("Free Fire", List.of("com.dts.freefireth", "com.dts.freefiremax"), List.of(), List.of(), List.of());
+        knownApp("Steam", List.of(), List.of("steam.exe"), List.of("steam"), List.of("steam"));
+        knownApp("Netflix", List.of("com.netflix.mediaclient"), List.of(), List.of(), List.of());
+        knownApp("Chrome", List.of("com.android.chrome"), List.of("chrome.exe"), List.of("chrome", "chromium"), List.of("google chrome", "chromium"));
     }
 
-    static void knownApp(String name, List<String> android, List<String> windows, List<String> linux) {
+    static void knownApp(String name, List<String> android, List<String> windows, List<String> linux, List<String> mac) {
         Map<String, Object> app = new LinkedHashMap<>();
         app.put("name", name);
         app.put("android", android);
         app.put("windows", windows);
         app.put("linux", linux);
+        app.put("mac", mac);
         KNOWN_APPS.add(app);
     }
 
@@ -3447,12 +3458,16 @@ public class CurboxAdmin {
             List<String> linux = new ArrayList<>();
             for (String prog : cleanList(a.get("linux"), false)) linux.add(prog.toLowerCase(Locale.ROOT));
             for (String prog : linux) if (!LINUX_NAME.matcher(prog).matches()) throw new IllegalArgumentException();
-            if (appName.isEmpty() || (android.isEmpty() && windows.isEmpty() && linux.isEmpty())) throw new IllegalArgumentException();
+            List<String> mac = new ArrayList<>();
+            for (String prog : cleanList(a.get("mac"), false)) mac.add(prog.toLowerCase(Locale.ROOT).replaceAll("\\.app$", ""));
+            for (String prog : mac) if (!MAC_NAME.matcher(prog).matches()) throw new IllegalArgumentException();
+            if (appName.isEmpty() || (android.isEmpty() && windows.isEmpty() && linux.isEmpty() && mac.isEmpty())) throw new IllegalArgumentException();
             Map<String, Object> app = new LinkedHashMap<>();
             app.put("name", appName);
             app.put("android", android);
             app.put("windows", windows);
             app.put("linux", linux);
+            app.put("mac", mac);
             apps.add(app);
         }
         String mode = str(in, "mode").equals("schedule") ? "schedule" : "always";
@@ -3632,8 +3647,8 @@ public class CurboxAdmin {
         }
     }
 
-    /** Release file names of the Windows installer and the Linux package. */
-    static final String[] PC_DOWNLOADS = {"MBSI-PC-Setup.exe", "mbsi_amd64.deb", "mbsi-linux.tar.gz"};
+    /** Release file names of the Windows installer, the Linux packages and the Mac package. */
+    static final String[] PC_DOWNLOADS = {"MBSI-PC-Setup.exe", "mbsi_amd64.deb", "mbsi-linux.tar.gz", "mbsi-mac.tar.gz"};
 
     /** Where the computer installers are, when this server does not keep a copy. */
     static String pcDownloadBase() {
@@ -3684,6 +3699,8 @@ public class CurboxAdmin {
             + "<small>O'rnatish: <code>sudo apt install ./mbsi_amd64.deb</code>, so'ng ulash: <code>sudo mbsi --link</code></small></section>"
             + "<section><h2>Linux kompyuter (Omarchy, Arch va boshqalar)</h2><p><a class=\"b\" href=\"/download/mbsi-linux.tar.gz\">Linux paketi (.tar.gz)</a></p>"
             + "<small>O'rnatish: <code>tar xzf mbsi-linux.tar.gz</code>, <code>sudo bash mbsi/install.sh</code>, so'ng ulash: <code>sudo mbsi --link</code></small></section>"
+            + "<section><h2>Mac kompyuter (macOS 12 va yangi)</h2><p><a class=\"b\" href=\"/download/mbsi-mac.tar.gz\">Mac paketi (.tar.gz)</a></p>"
+            + "<small>Terminalda: <code>cd ~/Downloads && tar xzf mbsi-mac.tar.gz</code>, <code>sudo bash mbsi/install.sh</code>, so'ng ulash: <code>sudo mbsi --link</code></small></section>"
             + "</body></html>";
         byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
         ex.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
@@ -3775,6 +3792,12 @@ public class CurboxAdmin {
 
     /** The app keys a profile app means on this platform: Android packages, Windows or Linux programs. */
     static List<String> appKeys(Map<String, Object> app, String platform) {
+        if ("mac".equals(platform) && !(app.get("mac") instanceof List)) {
+            // Profiles saved before Macs were supported: a built in app's Mac programs by its name.
+            for (Map<String, Object> known : KNOWN_APPS) {
+                if (str(known, "name").equals(str(app, "name"))) return strings(known.get("mac"));
+            }
+        }
         return strings(app.get(isPc(platform) ? platform : "android"));
     }
 
@@ -4444,7 +4467,7 @@ public class CurboxAdmin {
             String platform = str(device, "platform");
             @SuppressWarnings("unchecked")
             Map<String, String> labels = (Map<String, String>) device.get("labels");
-            String type = "windows".equals(platform) ? "Windows" : "linux".equals(platform) ? "Linux" : "Phone";
+            String type = "windows".equals(platform) ? "Windows" : "linux".equals(platform) ? "Linux" : "mac".equals(platform) ? "Mac" : "Phone";
             for (LocalDate d = q.from; !d.isAfter(q.to); d = d.plusDays(1)) {
                 Map<String, Object> day = usageDay(id, d.toString());
                 if (day == null) continue;
@@ -4855,14 +4878,14 @@ public class CurboxAdmin {
         return v instanceof Number ? ((Number) v).longValue() : 0L;
     }
 
-    /** Devices are "android" phones, "windows" or "linux" computers; anything else counts as a phone. */
+    /** Devices are "android" phones, "windows", "linux" or "mac" computers; anything else counts as a phone. */
     static String normalizePlatform(String raw) {
         String p = raw.trim().toLowerCase(Locale.ROOT);
-        return p.equals("windows") || p.equals("linux") ? p : "android";
+        return isPc(p) ? p : "android";
     }
 
     static boolean isPc(String platform) {
-        return "windows".equals(platform) || "linux".equals(platform);
+        return "windows".equals(platform) || "linux".equals(platform) || "mac".equals(platform);
     }
 
     /** Admin features a device may report having. */

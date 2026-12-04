@@ -190,6 +190,30 @@ takes the live view with `grim`. The agent finds `WAYLAND_DISPLAY` and
 `HYPRLAND_INSTANCE_SIGNATURE` in `/run/user/<uid>`. Hyprland, Waybar, Mako, Walker,
 uwsm and the portals are never blocked.
 
+## Mac (macOS 12 or newer)
+
+`bash build-mac-portable.sh` (JDK 17+; works in Git Bash on Windows too) makes
+`dist/mbsi-mac.tar.gz`, served at `/download/mbsi-mac.tar.gz`. In Terminal on the Mac:
+
+    tar xzf mbsi-mac.tar.gz
+    sudo bash mbsi/install.sh
+    sudo mbsi --link
+
+`install.sh` puts the app in `/Library/MBSI` with its own Java 17 in
+`/Library/MBSI/jre`, downloaded from Eclipse Adoptium and checked against its published
+SHA-256 (or taken from `jre-aarch64.tar.gz` / `jre-x64.tar.gz` next to it). The agent
+is the launchd daemon `uz.mbsi.agent`; the helper is the launch agent `uz.mbsi.helper`
+in every user's session. Programs are keyed by their app name ("google chrome" for all
+of Google Chrome.app). Website blocks go in `/etc/hosts` and, for Chrome, Edge, Brave,
+Yandex and Firefox, in `/Library/Managed Preferences` (a policy file MBSI did not write is
+left alone). A linked Mac keeps the app and its launchd files `chflags schg` and closes
+Erase Assistant ("Erase All Content and Settings") and the macOS installers without the
+admin's code. Students must use Standard accounts. Live view needs Screen Recording for
+`java`; Safari with iCloud Private Relay can skip `/etc/hosts`.
+
+The workflow `.github/workflows/mac-pc.yml` builds the same package and `MBSI-Mac.pkg`
+on a real Mac, installs it there and runs the self test with live Mac checks.
+
 ## Notes
 
 - Plain HTTP on the local network only. Do not expose port 8787 to the internet.

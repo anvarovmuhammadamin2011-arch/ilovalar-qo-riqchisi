@@ -821,6 +821,11 @@ function button(text, className, iconName, onClick) {
 const UZ = {
   "No online devices to watch.": "Ko‘rish uchun onlayn qurilma yo‘q.",
   "Windows computers": "Windows kompyuterlar", "Linux computers": "Linux kompyuterlar", "Linux computer": "Linux kompyuter",
+  "Mac computers": "Mac kompyuterlar", "Mac computer": "Mac kompyuter", "Mac package": "Mac paketi", "Mac app, like Steam": "Mac ilovasi, masalan Steam",
+  "Mac (Terminal): tar xzf mbsi-mac.tar.gz, sudo bash mbsi/install.sh, then sudo mbsi --link.": "Mac (Terminal): tar xzf mbsi-mac.tar.gz, sudo bash mbsi/install.sh, so‘ng sudo mbsi --link.",
+  "Block parts of a website, like youtube.com/shorts, in Chrome, Edge, Firefox, Yandex and Brave.": "Sayt qismlarini, masalan youtube.com/shorts, Chrome, Edge, Firefox, Yandex va Brave’da bloklash.",
+  "Erase All Content and Settings and macOS installers are stopped without your code.": "«Erase All Content and Settings» va macOS o‘rnatuvchilari sizning kodingizsiz to‘xtatiladi.",
+  "Live view needs Screen Recording for MBSI in System Settings. Safari with iCloud Private Relay can skip website blocks.": "Jonli ekran uchun System Settings’da MBSI ga Screen Recording ruxsati kerak. iCloud Private Relay yoqilgan Safari sayt bloklarini chetlab o‘tishi mumkin.",
   "Live view needs a newer MBSI on this computer.": "Jonli ekran uchun bu kompyuterda MBSI ning yangi versiyasi kerak.",
   "These devices cannot show messages yet. Computers need a newer MBSI.": "Bu qurilmalar hali xabar ko‘rsata olmaydi. Kompyuterlarga MBSI ning yangi versiyasi kerak.",
   "Usage is not available on this computer yet. It starts after someone signs in.": "Bu kompyuterda foydalanish ma’lumoti hali yo‘q. U kimdir kompyuterga kirgandan keyin boshlanadi.",
@@ -1528,8 +1533,9 @@ function timeAgo(ms) {
   return new Date(ms).toLocaleDateString(LOCALE);
 }
 
-function isPc(d) { return d.platform === "windows" || d.platform === "linux"; }
+function isPc(d) { return d.platform === "windows" || d.platform === "linux" || d.platform === "mac"; }
 function isLinux(d) { return d.platform === "linux"; }
+function isMac(d) { return d.platform === "mac"; }
 // Phones can do everything; a computer only what its MBSI version reported.
 function can(d, feature) { return !isPc(d) || (d.features || []).includes(feature); }
 // The keys a built in app means on this device: Android packages, Windows or Linux programs.
@@ -1945,13 +1951,13 @@ function connectSteps(box) {
   box.appendChild(pcDownloads(addresses[0]));
 }
 
-/** Links to the Windows installer and the Linux package, and how to link a computer. */
+/** Links to the Windows installer, the Linux and Mac packages, and how to link a computer. */
 function pcDownloads(address) {
   const base = /^https?:\/\//.test(address) ? address : "http://" + address;
   const wrap = el("div", "stack pcdl");
   wrap.appendChild(el("div", "title wrap", "Add a computer"));
   const links = el("div", "inline wrap");
-  for (const [href, label] of [["/download/mbsi-pc.exe", "Windows installer"], ["/download/mbsi.deb", "Linux package (.deb)"], ["/download/mbsi-linux.tar.gz", "Linux package (Omarchy, Arch)"], ["/download", "Download page"]]) {
+  for (const [href, label] of [["/download/mbsi-pc.exe", "Windows installer"], ["/download/mbsi.deb", "Linux package (.deb)"], ["/download/mbsi-linux.tar.gz", "Linux package (Omarchy, Arch)"], ["/download/mbsi-mac.tar.gz", "Mac package"], ["/download", "Download page"]]) {
     links.appendChild(button(label, "ghost small", "apps", () => window.open(base + href, "_blank", "noopener")));
   }
   const ol = el("ol", "steps muted small");
@@ -1959,6 +1965,7 @@ function pcDownloads(address) {
     el("li", "", "Windows: run the installer as an administrator, then type the address and a login."),
     el("li", "", "Linux (Ubuntu/Debian): sudo apt install ./mbsi_amd64.deb, then sudo mbsi --link."),
     el("li", "", "Linux (Omarchy, Arch, others): tar xzf mbsi-linux.tar.gz, sudo bash mbsi/install.sh, then sudo mbsi --link."),
+    el("li", "", "Mac (Terminal): tar xzf mbsi-mac.tar.gz, sudo bash mbsi/install.sh, then sudo mbsi --link."),
     el("li", "", "Students use their own computer accounts without admin rights.")
   );
   wrap.append(links, ol, linkFileBox(base));
@@ -2850,7 +2857,7 @@ function renderMostBlocked(box) {
     const apps = new Set((d.effective && d.effective.blockedApps) || []);
     const sites = new Set((d.effective && d.effective.blockedSites) || []);
     for (const k of overview.knownApps || []) {
-      if ((k.android || []).concat(k.windows || [], k.linux || []).some((p) => apps.has(p))) bump(k.name, "App");
+      if ((k.android || []).concat(k.windows || [], k.linux || [], k.mac || []).some((p) => apps.has(p))) bump(k.name, "App");
     }
     for (const [cat, members] of Object.entries(overview.categories || {})) {
       if (members.some((m) => sites.has(m))) bump(CATEGORY_LABELS[cat] || cat, "Websites");
@@ -3285,7 +3292,7 @@ const devFilter = { q: "", type: "all", state: "all", sort: "name", group: "", v
 const selected = new Set();
 
 function platformOf(d) { return isPc(d) ? d.platform : "android"; }
-function osText(d) { return d.osVersion || (isLinux(d) ? "Linux" : isPc(d) ? "Windows" : "Android"); }
+function osText(d) { return d.osVersion || (isLinux(d) ? "Linux" : isMac(d) ? "macOS" : isPc(d) ? "Windows" : "Android"); }
 
 function selectBox(options, value, label, onChange) {
   const s = el("select");
@@ -3340,7 +3347,7 @@ function mountDevices(content) {
   search.oninput = () => { devFilter.q = search.value; redrawDevices(); };
   bar.append(
     search,
-    selectBox([["all", "All types"], ["android", "Phones"], ["windows", "Windows computers"], ["linux", "Linux computers"]], devFilter.type, "Device type",
+    selectBox([["all", "All types"], ["android", "Phones"], ["windows", "Windows computers"], ["linux", "Linux computers"], ["mac", "Mac computers"]], devFilter.type, "Device type",
       (v) => { devFilter.type = v; redrawDevices(); }),
     selectBox([["all", "Online and offline"], ["online", "Online"], ["offline", "Offline"]], devFilter.state, "Status",
       (v) => { devFilter.state = v; redrawDevices(); }),
@@ -3983,6 +3990,13 @@ const CAPABILITIES = {
     [true, "Block whole websites, like youtube.com, for the whole computer."],
     [true, "Block parts of a website, like youtube.com/shorts, in Chrome, Edge, Firefox, Yandex, Brave and Opera."],
     [false, "Live view and time per program need the Xorg desktop, not Wayland."]
+  ],
+  mac: [
+    [true, "Close blocked programs within two seconds."],
+    [true, "Block whole websites, like youtube.com, for the whole computer."],
+    [true, "Block parts of a website, like youtube.com/shorts, in Chrome, Edge, Firefox, Yandex and Brave."],
+    [true, "Erase All Content and Settings and macOS installers are stopped without your code."],
+    [false, "Live view needs Screen Recording for MBSI in System Settings. Safari with iCloud Private Relay can skip website blocks."]
   ]
 };
 
@@ -4007,7 +4021,7 @@ function updateDevOverview(d) {
   const facts = $("devFacts");
   facts.replaceChildren();
   const rows = [
-    ["Type", isLinux(d) ? "Linux computer" : isPc(d) ? "Windows computer" : "Android phone"],
+    ["Type", isLinux(d) ? "Linux computer" : isMac(d) ? "Mac computer" : isPc(d) ? "Windows computer" : "Android phone"],
     ["Name", d.fullName || "Not set"],
     ["Model", d.model],
     ["User", d.user],
@@ -4524,7 +4538,7 @@ function usageRow(d, ms, max, noDataText) {
 function noUsageText(d) {
   if (!d.hasData) {
     return isPc(d)
-      ? (isLinux(d) ? "Usage is not available on this computer yet. It starts after someone signs in."
+      ? (isLinux(d) || isMac(d) ? "Usage is not available on this computer yet. It starts after someone signs in."
         : "Usage is not available on this computer yet. It starts after someone signs in to Windows.")
       : "No usage yet. The phone sends it every 5 minutes.";
   }
@@ -4949,7 +4963,7 @@ function noDataText(d) {
   if (d.pending) return tr("Waiting for your approval.");
   if (!d.lastSeen) return tr("Never connected yet.");
   if (!d.online) return tr("Not connected. Last sync:") + " " + timeAgo(d.lastSeen) + ".";
-  if (isPc(d)) return tr(isLinux(d) ? "Needs usage from this computer. It starts after someone signs in."
+  if (isPc(d)) return tr(isLinux(d) || isMac(d) ? "Needs usage from this computer. It starts after someone signs in."
     : "Needs usage from this computer. It starts after someone signs in to Windows.");
   return tr("Connected. Usage arrives within a few minutes.");
 }
@@ -6100,16 +6114,16 @@ async function editProfile(index) {
       const on = apps.some((a) => a.name === k.name);
       const b = button(k.name, "chipbtn" + (on ? " on" : ""), on ? "check" : "plus", () => {
         const at = apps.findIndex((a) => a.name === k.name);
-        if (at >= 0) apps.splice(at, 1); else apps.push({ name: k.name, android: k.android, windows: k.windows, linux: k.linux || [] });
+        if (at >= 0) apps.splice(at, 1); else apps.push({ name: k.name, android: k.android, windows: k.windows, linux: k.linux || [], mac: k.mac || [] });
         drawChips();
       });
       b.title = [k.android.length ? "Android: " + k.android.join(", ") : "", k.windows.length ? "Windows: " + k.windows.join(", ") : "",
-        (k.linux || []).length ? "Linux: " + k.linux.join(", ") : ""].filter(Boolean).join(" · ");
+        (k.linux || []).length ? "Linux: " + k.linux.join(", ") : "", (k.mac || []).length ? "Mac: " + k.mac.join(", ") : ""].filter(Boolean).join(" · ");
       chips.appendChild(b);
     }
     for (const a of apps.filter((x) => !known.includes(x.name))) {
       const b = button(a.name, "chipbtn on", "check", () => { apps.splice(apps.indexOf(a), 1); drawChips(); });
-      b.title = [...a.android, ...a.windows, ...(a.linux || [])].join(", ");
+      b.title = [...a.android, ...a.windows, ...(a.linux || []), ...(a.mac || [])].join(", ");
       chips.appendChild(b);
     }
   };
@@ -6123,14 +6137,17 @@ async function editProfile(index) {
   cWindows.placeholder = "Windows program, like game.exe";
   const cLinux = el("input");
   cLinux.placeholder = "Linux program, like steam";
-  custom.append(cName, cAndroid, cWindows, cLinux, button("Add", "ghost small", "plus", () => {
+  const cMac = el("input");
+  cMac.placeholder = "Mac app, like Steam";
+  custom.append(cName, cAndroid, cWindows, cLinux, cMac, button("Add", "ghost small", "plus", () => {
     const n = cName.value.trim();
     const android = cAndroid.value.trim() ? [cAndroid.value.trim()] : [];
     const windows = cWindows.value.trim() ? [cWindows.value.trim().toLowerCase()] : [];
     const linux = cLinux.value.trim() ? [cLinux.value.trim().toLowerCase()] : [];
-    if (!n || (!android.length && !windows.length && !linux.length)) { toast("Type a name and a package or a program."); return; }
-    apps.push({ name: n, android, windows, linux });
-    cName.value = cAndroid.value = cWindows.value = cLinux.value = "";
+    const mac = cMac.value.trim() ? [cMac.value.trim().toLowerCase().replace(/\.app$/, "")] : [];
+    if (!n || (!android.length && !windows.length && !linux.length && !mac.length)) { toast("Type a name and a package or a program."); return; }
+    apps.push({ name: n, android, windows, linux, mac });
+    cName.value = cAndroid.value = cWindows.value = cLinux.value = cMac.value = "";
     drawChips();
   }));
 

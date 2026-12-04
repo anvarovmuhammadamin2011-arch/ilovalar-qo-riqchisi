@@ -1,0 +1,68 @@
+name: MBSI for Mac
+
+# Builds the Mac computer app on a real Mac, installs it there to check it, and keeps
+# mbsi-mac.tar.gz and MBSI-Mac.pkg as downloads of the run.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/pc-admin/**.java'
+      - 'tools/pc-admin/build-mac-portable.sh'
+      - '.github/workflows/mac-pc.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build mbsi-mac.tar.gz (runs the self test, with the live Mac checks)
+        working-directory: tools/pc-admin
+        run: bash build-mac-portable.sh
+
+      - name: Build MBSI-Mac.pkg
+        working-directory: tools/pc-admin
+        run: |
+          VERSION=$(tar xzOf dist/mbsi-mac.tar.gz mbsi/VERSION)
+          rm -rf build/pkg && mkdir -p build/pkg/scripts
+          tar xzf dist/mbsi-mac.tar.gz -C build/pkg/scripts
+          cat > build/pkg/scripts/postinstall <<'EOF'
+          #!/bin/bash
+          # Runs as root after the installer: the same steps as sudo bash install.sh.
+          cd "$(dirname "$0")/mbsi" && bash install.sh
+          EOF
+          chmod 755 build/pkg/scripts/postinstall build/pkg/scripts/mbsi/install.sh
+          pkgbuild --nopayload --scripts build/pkg/scripts --identifier uz.mbsi.pkg --version "$VERSION" dist/MBSI-Mac.pkg
+
+      - name: Install the package on this Mac
+        run: sudo installer -pkg tools/pc-admin/dist/MBSI-Mac.pkg -target /
+
+      - name: Check the installed app
+        run: |
+          set -x
+          /Library/MBSI/jre/Contents/Home/bin/java -version
+          test -x /usr/local/bin/mbsi
+          test "$(stat -f %Su /Library/MBSI/lib/mbsi.jar)" = root
+          plutil -lint /Library/LaunchAgents/uz.mbsi.helper.plist
+          /Library/MBSI/jre/Contents/Home/bin/java -cp /Library/MBSI/lib/mbsi.jar PcSelfTest
+          # Not linked yet: no agent runs, so nothing is blocked on a fresh install.
+          ! sudo launchctl print system/uz.mbsi.agent >/dev/null 2>&1
+
+      - name: Install again (an update keeps working)
+        run: sudo installer -pkg tools/pc-admin/dist/MBSI-Mac.pkg -target /
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mbsi-mac
+          path: |
+            tools/pc-admin/dist/mbsi-mac.tar.gz
+            tools/pc-admin/dist/MBSI-Mac.pkg

@@ -21,6 +21,7 @@ final class PcSelfTest {
         programList();
         userNames();
         linuxParts();
+        macParts();
         linkFile();
         resetGuard();
         System.out.println(passed + " passed, " + failed + " failed");
@@ -107,6 +108,56 @@ final class PcSelfTest {
         check("service runs the agent privately", unit.contains("ExecStart=/opt/mbsi/bin/mbsi --agent") && unit.contains("UMask=0077") && unit.contains("Restart=always"));
         check("linux hosts use LF", PcUser.hostsText("127.0.0.1 localhost\n", Arrays.asList("tiktok.com"), l.hostsNewline()).indexOf('\r') < 0);
         check("mbsi itself is essential", l.essential().contains("mbsi") && CurboxAdmin.isEssentialApp("linux", "gnome-shell"));
+    }
+
+    static void macParts() {
+        PcMac m = PcMac.INSTANCE;
+        check("mac app key from bundle", PcMac.appKey("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome").equals("google chrome"));
+        check("mac helper counts as its app", PcMac.appKey("/Applications/Google Chrome.app/Contents/Frameworks/X.framework/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)").equals("google chrome"));
+        check("mac plain program", PcMac.appKey("/usr/bin/python3").equals("python3") && PcMac.appKey(" ") == null);
+        check("mac block key from name", m.blockKey("Telegram.app").equals("telegram") && m.blockKey("/Applications/Steam.app/").equals("steam") && m.blockKey("Discord").equals("discord"));
+        check("mac block keys pass the server check", CurboxAdmin.cleanAppKey("mac", m.blockKey("Google Chrome.app")).equals("google chrome")
+            && CurboxAdmin.cleanAppKey("mac", "bad;name").isEmpty());
+        check("mac admin folders", PcMac.adminFolder("/Applications/Steam.app/Contents/MacOS/steam_osx") && PcMac.adminFolder("/System/Library/CoreServices/Finder.app/x"));
+        check("mac user folders are not", !PcMac.adminFolder("/Users/ali/Downloads/Game.app/Contents/MacOS/Game")
+            && !PcMac.adminFolder("/private/var/folders/ab/T/AppTranslocation/X/d/Game.app/Contents/MacOS/Game")
+            && !PcMac.adminFolder("/Volumes/USB/Game.app/x") && !PcMac.adminFolder("/Applications/../Users/ali/x"));
+        check("mac erase is guarded", m.resetPrograms().contains(PcMac.appKey("/System/Library/CoreServices/Erase Assistant.app/Contents/MacOS/Erase Assistant"))
+            && m.resetPrograms().contains(PcMac.appKey("/Applications/Install macOS Sonoma.app/Contents/MacOS/InstallAssistant")));
+        check("mac guarded names are not essential", m.resetPrograms().stream().noneMatch(p -> m.essential().contains(p)));
+        check("mac essentials", m.essential().contains("finder") && m.essential().contains("loginwindow") && CurboxAdmin.isEssentialApp("mac", "Dock"));
+        check("mac console users", PcMac.consoleUsers("ali      console  Dec  4 10:00 \nali      ttys000  Dec  4 10:05 \n_mbsetupuser console Dec 4\nroot console Dec 4\nvali console Dec 4 11:00\n")
+            .equals(new java.util.TreeSet<>(Arrays.asList("ali", "vali"))));
+        String agent = PcMac.agentPlist("/Library/MBSI/bin/mbsi");
+        check("mac agent plist", agent.contains("<string>/Library/MBSI/bin/mbsi</string>") && agent.contains("<string>--agent</string>")
+            && agent.contains("<key>KeepAlive</key>") && agent.contains("<key>AbandonProcessGroup</key>") && agent.contains("<integer>63</integer>"));
+        check("mac helper plist", PcMac.helperPlist("/Library/MBSI/bin/mbsi").contains("<string>Aqua</string>"));
+        check("mac plist escapes", PcMac.agentPlist("/a&b<c>").contains("/a&amp;b&lt;c&gt;"));
+        String chrome = PcMac.chromiumPolicy(true, Arrays.asList("youtube.com/shorts", "tiktok.com"));
+        check("mac chrome policy", chrome.contains("<key>DnsOverHttpsMode</key>\n  <string>off</string>") && chrome.contains("<string>youtube.com/shorts</string>"));
+        check("mac chrome policy empty list", !PcMac.chromiumPolicy(true, Collections.emptyList()).contains("URLBlocklist"));
+        String ff = PcMac.firefoxPolicy(true, Arrays.asList("*://*.tiktok.com/*"));
+        check("mac firefox policy", ff.contains("<key>EnterprisePoliciesEnabled</key>") && ff.contains("<key>WebsiteFilter</key>") && ff.contains("<key>Locked</key>"));
+        check("mac app root", PcMac.APP_ROOT.equals(PcMac.appRoot(java.nio.file.Paths.get("/Library/MBSI/bin")))
+            && PcMac.appRoot(java.nio.file.Paths.get("/Users/ali/bin")) == null && PcMac.appRoot(java.nio.file.Paths.get("/Library")) == null);
+        String remove = PcMac.removalScript(PcMac.APP_ROOT, PcMac.AGENT_DIR);
+        check("mac removal quotes the data folder", remove.contains("'/Library/Application Support/MBSI'") && remove.contains("launchctl bootout system/uz.mbsi.agent"));
+        check("mac removal keeps others' policies", remove.contains("[ -f '/Library/Managed Preferences/.mbsi-com.google.Chrome' ] && rm -f"));
+        check("mac launchctl disabled", PcMac.disabled("disabled services = {\n\t\"uz.mbsi.agent\" => disabled\n}") && PcMac.disabled("\t\"uz.mbsi.agent\" => true")
+            && !PcMac.disabled("\t\"uz.mbsi.agent\" => enabled") && !PcMac.disabled("\t\"other\" => disabled"));
+        check("mac usage key", m.usageKey("/Applications/Telegram.app/Contents/MacOS/Telegram").equals("telegram") && m.idleFrontPrograms().contains("loginwindow"));
+        check("mac sh quote", PcMac.shQuote("it's").equals("'it'\\''s'"));
+        check("mac is a computer", CurboxAdmin.isPc("mac") && CurboxAdmin.normalizePlatform("Mac").equals("mac"));
+        if (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).startsWith("mac")) {
+            // On a real Mac (the build runner): the system answers as PcMac expects. Reads only.
+            check("live: picked for this Mac", PcOs.current() == m);
+            check("live: macOS version", m.osVersion().matches("macOS [0-9][0-9.]*"));
+            check("live: computer name", !m.computerName().isEmpty());
+            List<Map<String, Object>> programs = m.scanPrograms(null);
+            check("live: programs found", programs != null && programs.stream().anyMatch(p -> "safari".equals(p.get("p"))));
+            check("live: own process key", "java".equals(m.processKey(ProcessHandle.current())));
+            check("live: hosts file", java.nio.file.Files.isRegularFile(m.defaultHostsFile()));
+        }
     }
 
     static void linkFile() {

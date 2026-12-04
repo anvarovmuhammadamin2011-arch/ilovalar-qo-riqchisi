@@ -11,7 +11,7 @@ import java.util.Set;
  */
 interface PcOs {
 
-    /** "windows" or "linux": the platform the admin panel shows. */
+    /** "windows", "linux" or "mac": the platform the admin panel shows. */
     String platform();
 
     String osVersion();
@@ -161,6 +161,7 @@ interface PcOs {
         String name = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         if (name.startsWith("windows")) return PcWindows.INSTANCE;
         if (name.startsWith("linux")) return PcLinux.INSTANCE;
+        if (name.startsWith("mac")) return PcMac.INSTANCE;
         throw new UnsupportedOperationException("MBSI for computers does not support " + name + " yet.");
     }
 }
