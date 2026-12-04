@@ -113,6 +113,10 @@ final class PcSelfTest {
         check("link file server", "https://mbsi-server.onrender.com".equals(f.get("server")));
         check("link file key, any case and spaces", "mbsi-0123456789abcdef0123456789abcdef".equals(f.get("key")));
         check("link file skips comments and junk", f.size() == 2);
+        check("move to https", CurboxAdmin.safeMoveUrl("https://mbsi.example.uz"));
+        check("move to local test server", CurboxAdmin.safeMoveUrl("http://127.0.0.1:8897"));
+        check("no move to plain http", !CurboxAdmin.safeMoveUrl("http://evil.example.com"));
+        check("no move to odd addresses", !CurboxAdmin.safeMoveUrl("https://a.uz\"x") && !CurboxAdmin.safeMoveUrl("https://user@a.uz") && !CurboxAdmin.safeMoveUrl("file:///c:/x"));
     }
 
     static Map<String, Object> schedule(List<Integer> days, String start, String end) {

@@ -18,8 +18,8 @@ object AdminLinkClient {
 
     const val DEFAULT_PORT = 8787
 
-    /** The MBSI server on the internet. Phones use it unless someone types another address. */
-    const val DEFAULT_SERVER_URL = "https://mbsi-server.onrender.com"
+    /** The MBSI server on the internet, set at build time (see mbsiServer in app/build.gradle.kts). */
+    val DEFAULT_SERVER_URL: String = neth.iecal.curbox.BuildConfig.DEFAULT_SERVER_URL
     private const val TIMEOUT_MS = 6000
 
     data class Response(val code: Int, val body: String, val setCookies: List<String> = emptyList()) {

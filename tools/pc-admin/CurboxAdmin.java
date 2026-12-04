@@ -74,6 +74,8 @@ public class CurboxAdmin {
      * proxy, for example https://mbsi.example.uz. Empty on a school computer (WiFi only).
      */
     static final String PUBLIC_URL = publicUrl();
+    /** Set only on the old server when moving: devices are sent on to this https address. */
+    static final String MOVED_TO = movedTo();
     static final boolean SECURE_COOKIES = PUBLIC_URL.startsWith("https://");
     static final long ONLINE_WINDOW_MS = 30_000L;
     static final int MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -400,6 +402,49 @@ public class CurboxAdmin {
     }
 
     // ---------------------------------------------------------- Windows shell
+
+    static String movedTo() {
+        String url = System.getenv("CURBOX_MOVED_TO");
+        if (url == null) return "";
+        url = url.trim();
+        while (url.endsWith("/")) url = url.substring(0, url.length() - 1);
+        if (url.isEmpty()) return "";
+        if (!safeMoveUrl(url) || url.equals(PUBLIC_URL)) {
+            throw new IllegalStateException("CURBOX_MOVED_TO must be another https:// address");
+        }
+        return url;
+    }
+
+    /**
+     * A device follows a move only to https. Plain http only for tests on one computer:
+     * this computer itself, or it as seen from the Android emulator (10.0.2.2).
+     */
+    static boolean safeMoveUrl(String url) {
+        return url.matches("https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?")
+            || url.matches("http://(127\\.0\\.0\\.1|localhost|10\\.0\\.2\\.2):[0-9]{1,5}");
+    }
+
+    /**
+     * How the move goes: devices told to go, and those that still come back here (the new
+     * server did not take them yet). A device told and not seen since has moved on.
+     */
+    static Map<String, Object> moveProgress() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("to", MOVED_TO);
+        int total = 0, told = 0, stuck = 0;
+        long now = System.currentTimeMillis();
+        for (Map<String, Object> d : devices) {
+            total++;
+            long toldAt = num(d, "moveToldAt");
+            if (toldAt == 0) continue;
+            told++;
+            if (num(d, "lastSeen") - toldAt > 120_000L && now - num(d, "lastSeen") < 120_000L) stuck++;
+        }
+        out.put("total", total);
+        out.put("moved", told - stuck);
+        out.put("stuck", stuck);
+        return out;
+    }
 
     static String publicUrl() {
         String url = System.getenv("CURBOX_PUBLIC_URL");
@@ -1162,11 +1207,17 @@ public class CurboxAdmin {
             }
 
             device.put("lastSeen", now);
+            if (!MOVED_TO.isEmpty() && num(device, "moveToldAt") == 0) {
+                device.put("moveToldAt", now);
+                changed = true;
+            }
             if (changed) save();
             storeUsage(str(device, "id"), body.get("usage"));
 
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("username", device.get("user"));
+            // Moving server: the device checks the new address with its key and goes there.
+            if (!MOVED_TO.isEmpty()) out.put("moveTo", MOVED_TO);
             if (Boolean.TRUE.equals(device.get("pending"))) {
                 // Not approved yet: no rules, and the device says it is waiting.
                 out.put("pending", true);
@@ -1759,6 +1810,7 @@ public class CurboxAdmin {
             }
             out.put("dataBytes", dataBytes);
             out.put("startedAt", STARTED_AT);
+            if (!MOVED_TO.isEmpty()) out.put("move", moveProgress());
             List<Object> userList = new ArrayList<>();
             for (Map<String, Object> user : users) userList.add(userView(user));
             out.put("users", userList);

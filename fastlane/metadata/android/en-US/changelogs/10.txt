@@ -1,0 +1,2 @@
+IMPROVEMENTS:
+• When the admin moves MBSI to a new server, the phone moves there by itself and stays signed in.

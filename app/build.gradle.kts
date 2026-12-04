@@ -89,10 +89,19 @@ android {
         applicationId = "neth.iecal.curbox"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "9"
+        versionCode = 10
+        versionName = "10"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resValue("string", "app_name", "MBSI nazoratchi")
+
+        // The server phones use. Moving server: build with -PmbsiServer=https://new-address
+        // (tests: -PmbsiServer=http://10.0.2.2:8897 reaches this computer from the emulator).
+        val mbsiServer = (project.findProperty("mbsiServer") as String?)?.trim()?.trimEnd('/')
+            ?: "https://mbsi-server.onrender.com"
+        require(Regex("""https://[A-Za-z0-9.-]+(:[0-9]{1,5})?|http://(10\.0\.2\.2|127\.0\.0\.1|localhost):[0-9]{1,5}""").matches(mbsiServer)) {
+            "mbsiServer must be an https:// address"
+        }
+        buildConfigField("String", "DEFAULT_SERVER_URL", "\"$mbsiServer\"")
 
         // Every flavor ships every feature unless it opts out below.
         buildConfigField("Boolean", "SUPPORTS_UI_HIDER", "true")

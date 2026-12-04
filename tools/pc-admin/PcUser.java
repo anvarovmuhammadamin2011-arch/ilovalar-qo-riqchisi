@@ -72,7 +72,7 @@ final class PcUser {
     static final String MODE_ADMIN = "admin";
     static final String MODE_USER = "user";
     static final String MODE_NONE = "none";
-    static final String APP_VERSION = "3.1.0 (PC)";
+    static final String APP_VERSION = "3.2.0 (PC)";
     static final int AGENT_PORT = CurboxAdmin.envInt("CURBOX_AGENT_PORT", 8788);
     static final int SETUP_PORT = CurboxAdmin.envInt("CURBOX_SETUP_PORT", 8789);
     static final int DEFAULT_ADMIN_PORT = 8787;
@@ -1363,6 +1363,51 @@ final class PcUser {
         }
         lastSyncMs = now;
         syncState = pending ? "pending" : "connected";
+        followMove(CurboxAdmin.str(parsed, "moveTo"), current);
+    }
+
+    static volatile long lastMoveTryMs = 0L;
+    static final long MOVE_RETRY_MS = 60_000L;
+
+    /**
+     * The admin moved the server: the old one names the new address. This computer goes there
+     * only once the new server accepts its key, so a server not ready yet loses no computer.
+     * Then the link keeps the new address, and every later sync goes there.
+     */
+    static void followMove(String moveTo, Map<String, Object> current) {
+        String to = moveTo == null ? "" : moveTo.trim().replaceAll("/+$", "");
+        if (to.isEmpty() || !CurboxAdmin.safeMoveUrl(to)) return;
+        if (to.equals(CurboxAdmin.str(current, "serverUrl"))) return;
+        long now = System.currentTimeMillis();
+        if (now - lastMoveTryMs < MOVE_RETRY_MS) return;
+        lastMoveTryMs = now;
+        Response r;
+        try {
+            Map<String, Object> hello = new LinkedHashMap<>();
+            hello.put("deviceName", computerName());
+            hello.put("appVersion", APP_VERSION);
+            hello.put("platform", os().platform());
+            r = httpPost(to + "/api/device/sync", CurboxAdmin.Json.write(hello), CurboxAdmin.str(current, "deviceToken"));
+        } catch (IOException e) {
+            System.out.println("Moving to " + to + " waits: the new server is out of reach.");
+            return;
+        }
+        if (r.code != 200 || parseObject(r.body) == null) {
+            System.out.println("Moving to " + to + " waits: the new server answered " + r.code + ".");
+            return;
+        }
+        synchronized (AGENT_LOCK) {
+            if (link == null || !CurboxAdmin.str(link, "serverUrl").equals(CurboxAdmin.str(current, "serverUrl"))) return;
+            link.put("serverUrl", to);
+            try {
+                writeAtomic(linkFile(), CurboxAdmin.Json.write(link));
+            } catch (IOException e) {
+                System.out.println("Could not save the new server address: " + e);
+                link.put("serverUrl", CurboxAdmin.str(current, "serverUrl"));
+                return;
+            }
+        }
+        System.out.println("Moved to the new server.");
     }
 
     /** Sites last written to the hosts file; null until the first write after start. */

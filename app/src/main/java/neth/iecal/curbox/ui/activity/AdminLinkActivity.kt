@@ -53,7 +53,8 @@ class AdminLinkActivity : AppCompatActivity(), FixedBrandColors {
     companion object {
         private const val PREF_REMEMBER_USERNAME = "adminLinkRememberUsername"
         /** A server address typed with "Use another server address", so signing in again keeps it. */
-        private const val PREF_CHOSEN_SERVER = "adminLinkChosenServer"
+        /** The server this phone uses when it is not the built in one (also set by a server move). */
+        const val PREF_CHOSEN_SERVER = "adminLinkChosenServer"
         private const val PREF_REMEMBERED_USERNAME = "adminLinkUsername"
         private const val STATUS_CHECK_DELAY_MS = 600L
         private const val STATUS_CHECK_TIMEOUT_MS = 3000

@@ -69,6 +69,7 @@ class AdminLinkBlocker : BaseBlocker() {
         const val INTENT_ACTION_REFRESH_ADMIN_LINK = "neth.iecal.curbox.refresh.admin_link"
         private const val TAG = "AdminLink"
         private const val SYNC_INTERVAL_MS = 10_000L
+        private const val MOVE_RETRY_MS = 60_000L
         // Shortest gap between two screen-capture questions to the user.
         private const val CAPTURE_ASK_GAP_MS = 90_000L
         private const val APPS_REPORT_INTERVAL_MS = 5 * 60_000L
@@ -312,6 +313,45 @@ class AdminLinkBlocker : BaseBlocker() {
         }
     }
 
+    private var lastMoveTryMs = 0L
+
+    /**
+     * The admin moved the server: the old one names the new address. The phone goes there only
+     * once the new server accepts its key, so a server that is not ready yet loses no phone,
+     * and it stays signed in (the new address counts as the phone's chosen server).
+     */
+    private suspend fun followMove(moveTo: String, current: AdminLinkConfig) {
+        val to = moveTo.trim().trimEnd('/')
+        if (to.isEmpty() || to == current.serverUrl || !safeMoveUrl(to)) return
+        val now = System.currentTimeMillis()
+        if (now - lastMoveTryMs < MOVE_RETRY_MS) return
+        lastMoveTryMs = now
+        val hello = JSONObject()
+            .put("deviceName", current.deviceName)
+            .put("appVersion", BuildConfig.VERSION_NAME)
+            .put("osVersion", AdminLinkClient.osVersion())
+        val accepted = try {
+            AdminLinkClient.post(to, "/api/device/sync", hello, current.deviceToken).code == 200
+        } catch (e: IOException) {
+            false
+        }
+        if (!accepted) {
+            Log.w(TAG, "Server move waits: the new server did not accept this phone yet")
+            return
+        }
+        service.getSharedPreferences(neth.iecal.curbox.ui.activity.AdminPanelActivity.PREFS, Context.MODE_PRIVATE)
+            .edit().putString(neth.iecal.curbox.ui.activity.AdminLinkActivity.PREF_CHOSEN_SERVER, to).apply()
+        service.dataStoreManager.updateAdminLinkConfig {
+            if (it.deviceToken == current.deviceToken && it.serverUrl == current.serverUrl) it.copy(serverUrl = to) else it
+        }
+        Log.i(TAG, "Moved to the new server")
+    }
+
+    /** Only https (plain http only on this phone itself, for tests). */
+    private fun safeMoveUrl(url: String): Boolean =
+        Regex("https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?").matches(url) ||
+            Regex("""http://(127\.0\.0\.1|localhost|10\.0\.2\.2):[0-9]{1,5}""").matches(url)
+
     /** True when the phone has a network that can reach the internet (WiFi or mobile data). */
     private fun hasNetwork(): Boolean = try {
         val cm = service.getSystemService(ConnectivityManager::class.java)
@@ -434,6 +474,7 @@ class AdminLinkBlocker : BaseBlocker() {
                     ownerChecked = true
                     DeviceOwnerHelper.setUninstallBlocked(service, true)
                 }
+                followMove(json.optString("moveTo", ""), current)
             }
             401 -> {
                 // The admin removed this phone, so its blocks are lifted too.

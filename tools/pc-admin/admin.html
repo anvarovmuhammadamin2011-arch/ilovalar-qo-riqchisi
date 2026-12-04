@@ -1263,6 +1263,8 @@ const UZ = {
   "Learning": "Ta’lim va ish", "Browsers": "Brauzerlar", "System": "Tizim", "Other": "Boshqa", "no screen time": "ekran vaqti yo‘q",
   "This week so far vs all of last week:": "Shu hafta (hozircha) o‘tgan hafta bilan:", "All users, all devices.": "Barcha foydalanuvchilar, barcha qurilmalar.",
   "App": "Ilova", "Websites": "Saytlar", "Nothing popular is blocked yet.": "Mashhur ilova yoki saytlar hali bloklanmagan.",
+  "Moving to": "Ko‘chish manzili", "Devices moved": "Ko‘chgan qurilmalar", "cannot reach the new server": "ta yangi serverga ulana olmayapti",
+  "this server can be shut down": "bu serverni o‘chirsa bo‘ladi",
   "Server": "Server", "Running for": "Ishlayapti:", "Running": "Ishlayapti", "Data": "Ma’lumotlar", "Back up now": "Zaxira olish",
   "Last backup": "Oxirgi zaxira", "Never": "Hech qachon", "Curbox on devices": "Qurilmalardagi Curbox",
   "run an older version": "eski versiyada", "newest": "eng yangisi", "All on": "Hammasi", "Release code": "Bo‘shatish kodi",
@@ -2901,6 +2903,15 @@ function renderHealth(box) {
   const b = dashData.backupAt;
   const old = !b || Date.now() - b > 7 * 864e5;
   box.appendChild(healthRow(old ? "warn" : "on", "Last backup", b ? logTime(b) : tr("Never"), backup));
+  // Moving to another server: how many devices went over. Shut this one down only at all.
+  const mv = overview.move;
+  if (mv) {
+    const left = mv.total - mv.moved;
+    box.appendChild(healthRow(left ? "warn" : "on", "Moving to", mv.to));
+    box.appendChild(healthRow(left ? "warn" : "on", "Devices moved",
+      mv.moved + " / " + mv.total + (mv.stuck ? " · " + mv.stuck + " " + tr("cannot reach the new server") : "")
+      + (left ? "" : " · " + tr("this server can be shut down"))));
+  }
   const versions = activeDevices().filter((d) => d.appVersion).map((d) => d.appVersion);
   if (versions.length) {
     const newest = versions.reduce((a, v) => (versionCompare(v, a) > 0 ? v : a));

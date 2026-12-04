@@ -60,15 +60,20 @@ The Dockerfile runs on any host with Docker (Railway, Fly.io, a VPS): build cont
 
 1. In the old admin panel, Settings → Backup: download the backup. Restore it in the new
    panel, so users, devices, rules and codes come along.
-2. Phones and computers remember `https://mbsi-server.onrender.com` and keep syncing
-   there. Either keep that service running until every device was linked again, or,
-   better, give the new server your own domain (for example `mbsi.example.uz`) and use it
-   from then on; a domain can later move to any host without touching the devices.
+2. On the OLD server set `CURBOX_MOVED_TO=https://new-address` and redeploy. Every
+   device that syncs there (Android 10+, PC 3.2.0+) is told the new address, checks
+   that the new server accepts its key, and only then switches; nobody signs in again.
+   If the new server does not answer yet, the device stays on the old one and tries
+   again a minute later. The old panel's dashboard shows "Devices moved: N / M"; keep
+   the old server running until it says it can be shut down (devices that are off move
+   the next time they come online). Do not change rules on the old server meanwhile:
+   the new one only has what the backup had.
 3. Computers never show or ask for the server address. New installs use the server in
    `mbsi-link.txt` (downloaded from the new panel, so it already names the new server),
-   or the built in default: change it in `PcUser.defaultServerUrl()` (computers) and
-   `AdminLinkClient.DEFAULT_SERVER_URL` (Android), rebuild, and put the new
-   `MBSI-PC-Setup.exe` and APK in `server/` so the new panel serves them.
+   or the built in default: build with the new address (`PcUser.defaultServerUrl()`
+   for computers, `./gradlew :app:assembleFullRelease -PmbsiServer=https://new-address`
+   for Android) and put the new `MBSI-PC-Setup.exe` and APK in `server/` so the new
+   panel serves them.
 
 ## Share with other computers
 

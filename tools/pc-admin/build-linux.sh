@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="3.1.0"
+VERSION="3.2.0"
 JDK="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}"
 for tool in javac java jar jpackage; do
     [ -x "$JDK/bin/$tool" ] || { echo "No $tool in $JDK/bin. Install JDK 17+ or set JAVA_HOME." >&2; exit 1; }
