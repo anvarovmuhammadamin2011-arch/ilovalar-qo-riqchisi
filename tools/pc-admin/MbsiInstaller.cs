@@ -19,8 +19,8 @@ using System.Windows.Forms;
 [assembly: AssemblyCompany("MBSI")]
 [assembly: AssemblyProduct("MBSI PC")]
 [assembly: AssemblyCopyright("MBSI")]
-[assembly: AssemblyVersion("3.2.0.0")]
-[assembly: AssemblyFileVersion("3.2.0.0")]
+[assembly: AssemblyVersion("3.3.0.0")]
+[assembly: AssemblyFileVersion("3.3.0.0")]
 
 static class MbsiInstaller
 {
@@ -221,6 +221,13 @@ static class MbsiInstaller
 
             // The agent runs the installed files; it starts again below.
             RunQuietly("schtasks", "/End /TN \"" + AgentTask + "\"");
+            // A linked computer's agent locks its folders against deleting (from 3.3); the
+            // agent locks them again when it starts.
+            string agentData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), AppFolder);
+            foreach (string locked in new string[] { target, agentData })
+            {
+                if (Directory.Exists(locked)) RunQuietly("icacls", "\"" + locked + "\" /remove:d *S-1-5-4 /C /Q");
+            }
             StopRunningCopies(target);
             StopRunningCopies(userCopy);
             bool inPlace = false;

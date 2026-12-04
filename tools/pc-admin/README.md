@@ -164,6 +164,25 @@ GNOME's idle monitor). The package sets `WaylandEnable=false` in
 Xorg the agent still blocks programs and websites. Removing the package lifts the
 blocks.
 
+## Omarchy, Arch and other Linux
+
+`bash build-linux-portable.sh` (JDK 17+; works in Git Bash on Windows too) makes
+`dist/mbsi-linux.tar.gz`, served at `/download/mbsi-linux.tar.gz`. It runs on the
+computer's own Java:
+
+    tar xzf mbsi-linux.tar.gz
+    sudo bash mbsi/install.sh
+    sudo mbsi --link
+
+`install.sh` installs Java 17+ with its desktop part if it is missing (`pacman -S
+jre-openjdk`, apt, dnf or zypper), puts the app in `/opt/mbsi` and links
+`/usr/bin/mbsi`. With `mbsi-link.txt` next to it, it links the computer. On Hyprland
+(Omarchy) the helper reads the window in front with `hyprctl -j activewindow`,
+counts the computer idle while `hyprlock` runs or logind's `IdleHint` is set, and
+takes the live view with `grim`. The agent finds `WAYLAND_DISPLAY` and
+`HYPRLAND_INSTANCE_SIGNATURE` in `/run/user/<uid>`. Hyprland, Waybar, Mako, Walker,
+uwsm and the portals are never blocked.
+
 ## Notes
 
 - Plain HTTP on the local network only. Do not expose port 8787 to the internet.
@@ -241,6 +260,21 @@ blocks.
 - Managed computers: the status page has "Leave management" (the admin's computer
   checks the code); choosing Admin in setup is refused while the computer is linked.
   A Windows administrator account can still stop the agent.
+- Uninstall only with the release code (3.3.0). While linked, the agent denies
+  INTERACTIVE (everyone signed in at the computer, elevated administrators too)
+  deleting or writing in the install folder and `%ProgramData%\Curbox for PC`; the
+  SYSTEM agent lacks that group, so it still writes. Apps & features lists
+  "MBSI PC" (`HKLM\...\Uninstall\MBSI PC`, `"Curbox for PC.exe" --uninstall`), which
+  opens the status page's Uninstall card. The code goes to `/api/device/release`;
+  on success the agent unlinks, lifts the lock and starts the one-shot SYSTEM task
+  "MBSI Remove" (its script is in the task, not in a file), which waits for the agent
+  to exit and removes the tasks, Run value, folders, shortcuts and the Uninstall
+  key. An unlinked computer uninstalls without a code (`--uninstall-now`, elevated).
+  The installer lifts the lock before updating, so 3.3 updates itself; an older
+  installer cannot update a locked 3.3. On Linux the same is `chattr +i` on
+  `/opt/mbsi`, the service and the autostart file, and removal runs through
+  `systemd-run`. A Windows administrator or a sudo user can still take the folder
+  back by hand (`icacls`, `chattr -i`): students should use standard accounts.
 - Devices send a small `protection` report (service, permissions, uninstall
   protection, device owner; for computers the agent, usage helper and hosts file)
   shown on each device's Protection tab, and `failedSyncs` after failed tries.

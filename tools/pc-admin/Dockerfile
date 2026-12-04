@@ -13,8 +13,10 @@ RUN mkdir -p classes/web \
 # download is always the current version. A failure here only leaves the .deb out.
 FROM eclipse-temurin:17-jdk AS linux
 WORKDIR /src
-COPY *.java admin.html user.html logo.png favicon.ico build-linux.sh ./
+COPY *.java admin.html user.html logo.png favicon.ico build-linux.sh build-linux-portable.sh ./
 RUN (sed -i 's/\r$//' build-linux.sh && bash build-linux.sh) || echo "Linux package was not built"; mkdir -p dist
+# For Omarchy, Arch and any Linux with systemd: the app on the computer's own Java.
+RUN (sed -i 's/\r$//' build-linux-portable.sh && bash build-linux-portable.sh) || echo "Portable Linux package was not built"
 
 FROM eclipse-temurin:17-jre
 WORKDIR /app
@@ -32,4 +34,5 @@ CMD mkdir -p "$CURBOX_DATA_DIR/downloads" \
  && cp -f /app/mbsi.apk "$CURBOX_DATA_DIR/mbsi.apk" \
  && cp -f /app/MBSI-PC-Setup.exe "$CURBOX_DATA_DIR/downloads/MBSI-PC-Setup.exe" \
  && { cp -f /app/linux/mbsi_amd64.deb "$CURBOX_DATA_DIR/downloads/mbsi_amd64.deb" 2>/dev/null || true; } \
+ && { cp -f /app/linux/mbsi-linux.tar.gz "$CURBOX_DATA_DIR/downloads/mbsi-linux.tar.gz" 2>/dev/null || true; } \
  && CURBOX_PORT="${PORT:-8787}" exec java -Djava.awt.headless=true -Xmx256m -jar /app/mbsi-server.jar

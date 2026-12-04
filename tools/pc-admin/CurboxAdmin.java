@@ -173,6 +173,20 @@ public class CurboxAdmin {
             PcHelper.run();
             return;
         }
+        // "Uninstall" in Windows' list of programs: the agent's page asks for the admin's code.
+        if (flags.contains("--uninstall")) {
+            PcUser.openUninstallWindow();
+            return;
+        }
+        // Elevated, from --uninstall: removes an install that no admin manages.
+        if (flags.contains("--uninstall-now")) {
+            System.exit(PcUser.uninstallNow());
+            return;
+        }
+        // The elevated steps below write into folders the agent locks against deleting.
+        if (flags.contains("--reinstall-agent") || flags.contains("--link-file") || flags.contains("--install-agent")) {
+            PcUser.unlockForSetup();
+        }
         // Elevated, from the installer: a linked computer's agent task moves to the new install.
         if (flags.contains("--reinstall-agent")) {
             System.exit(PcUser.reinstallAgent());
@@ -674,6 +688,9 @@ public class CurboxAdmin {
                         return;
                     case "/download/mbsi.deb":
                         downloadPc(ex, PC_DOWNLOADS[1]);
+                        return;
+                    case "/download/mbsi-linux.tar.gz":
+                        downloadPc(ex, PC_DOWNLOADS[2]);
                         return;
                     case "/download":
                     case "/download/":
@@ -3572,7 +3589,7 @@ public class CurboxAdmin {
     }
 
     /** Release file names of the Windows installer and the Linux package. */
-    static final String[] PC_DOWNLOADS = {"MBSI-PC-Setup.exe", "mbsi_amd64.deb"};
+    static final String[] PC_DOWNLOADS = {"MBSI-PC-Setup.exe", "mbsi_amd64.deb", "mbsi-linux.tar.gz"};
 
     /** Where the computer installers are, when this server does not keep a copy. */
     static String pcDownloadBase() {
@@ -3592,8 +3609,8 @@ public class CurboxAdmin {
         securityHeaders(ex);
         ex.getResponseHeaders().set("Cache-Control", "no-store");
         if (Files.isRegularFile(file)) {
-            ex.getResponseHeaders().set("Content-Type", fileName.endsWith(".deb")
-                ? "application/vnd.debian.binary-package" : "application/vnd.microsoft.portable-executable");
+            ex.getResponseHeaders().set("Content-Type", fileName.endsWith(".deb") ? "application/vnd.debian.binary-package"
+                : fileName.endsWith(".tar.gz") ? "application/gzip" : "application/vnd.microsoft.portable-executable");
             ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"" + fileName + "\"");
             ex.sendResponseHeaders(200, Files.size(file));
             try (OutputStream os = ex.getResponseBody()) {
@@ -3621,6 +3638,8 @@ public class CurboxAdmin {
             + "<small>Ishga tushiring, «Ha, roziman» ni, Windows so'raganda «Ha» ni bosing. O'rnatilgach, ochilgan oynada foydalanuvchi login va parolini kiriting.</small></section>"
             + "<section><h2>Linux kompyuter (Ubuntu/Debian)</h2><p><a class=\"b\" href=\"/download/mbsi.deb\">.deb paketni yuklab olish</a></p>"
             + "<small>O'rnatish: <code>sudo apt install ./mbsi_amd64.deb</code>, so'ng ulash: <code>sudo mbsi --link</code></small></section>"
+            + "<section><h2>Linux kompyuter (Omarchy, Arch va boshqalar)</h2><p><a class=\"b\" href=\"/download/mbsi-linux.tar.gz\">Linux paketi (.tar.gz)</a></p>"
+            + "<small>O'rnatish: <code>tar xzf mbsi-linux.tar.gz</code>, <code>sudo bash mbsi/install.sh</code>, so'ng ulash: <code>sudo mbsi --link</code></small></section>"
             + "</body></html>";
         byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
         ex.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");

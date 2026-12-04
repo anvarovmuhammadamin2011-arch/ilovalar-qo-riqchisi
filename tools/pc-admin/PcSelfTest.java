@@ -117,6 +117,19 @@ final class PcSelfTest {
         check("move to local test server", CurboxAdmin.safeMoveUrl("http://127.0.0.1:8897"));
         check("no move to plain http", !CurboxAdmin.safeMoveUrl("http://evil.example.com"));
         check("no move to odd addresses", !CurboxAdmin.safeMoveUrl("https://a.uz\"x") && !CurboxAdmin.safeMoveUrl("https://user@a.uz") && !CurboxAdmin.safeMoveUrl("file:///c:/x"));
+
+        // Uninstall only with the admin's code: the lock and the removal stay in MBSI's own places.
+        check("linux app root from bin", java.nio.file.Paths.get("/opt/mbsi").equals(PcLinux.appRoot(java.nio.file.Paths.get("/opt/mbsi/bin"))));
+        check("linux lock never outside /opt", PcLinux.appRoot(java.nio.file.Paths.get("/home/ali/bin")) == null);
+        String linuxRemove = PcLinux.removalScript(java.nio.file.Paths.get("/opt/mbsi"), java.nio.file.Paths.get("/var/lib/mbsi"));
+        check("linux removal spares its own script", linuxRemove.contains("pkill -f '[/]opt/mbsi/'") && !linuxRemove.contains("rm -rf /\n"));
+        check("linux removal unlocks first", linuxRemove.indexOf("chattr -R -i") < linuxRemove.indexOf("rm -rf"));
+        String winRemove = PcWindows.removalScript("C:\\Program Files\\Curbox for PC\\Curbox for PC.exe", java.nio.file.Paths.get("C:\\ProgramData\\Curbox for PC"), 42);
+        check("windows removal waits for the agent", winRemove.startsWith("$ErrorActionPreference") && winRemove.contains("Wait-Process -Id 42"));
+        check("windows removal quotes paths", winRemove.contains("'C:\\Program Files\\Curbox for PC'") && PcWindows.psQuote("it's").equals("'it''s'"));
+        check("windows removal ends with its own task", winRemove.trim().endsWith("schtasks /Delete /TN 'MBSI Remove' /F | Out-Null"));
+        PcLinux l = PcLinux.INSTANCE;
+        check("hyprland and omarchy parts are essential", l.essential().contains("hyprland") && l.essential().contains("waybar") && l.idleFrontPrograms().contains("hyprlock"));
     }
 
     static Map<String, Object> schedule(List<Integer> days, String start, String end) {

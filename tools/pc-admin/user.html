@@ -168,6 +168,13 @@
       <button class="primary" id="releaseBtn">Leave management</button>
       <div class="muted" style="margin-top:10px">A Windows administrator account can still stop Curbox for PC. Your admin sees this computer go offline when that happens.</div>
     </div>
+    <div class="card hidden" id="uninstallCard">
+      <h2>Uninstall MBSI PC</h2>
+      <div class="muted" id="uninstallText">To remove MBSI PC from this computer, type the six digit code from your admin. Without it MBSI PC stays.</div>
+      <input id="uninstallCode" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="Six digit code" aria-label="Six digit code" style="margin-top:12px">
+      <div id="uninstallError" class="error"></div>
+      <button class="primary" id="uninstallBtn">Uninstall</button>
+    </div>
     <p class="muted center">Only your admin can change these rules.</p>
   </section>
 </div>
@@ -232,6 +239,11 @@ const UZ = {
   "Do you allow MBSI to protect this computer?": "MBSI shu kompyuterni himoya qilishiga ruxsat berasizmi?",
   "After you click Yes, Windows asks for permission too. Click Yes there as well.": "«Ha» ni bosganingizdan keyin Windows ham ruxsat so‘raydi. U yerda ham «Ha» (Yes / Да) ni bosing.",
   "Yes, I allow": "Ha, ruxsat beraman", "No, go back": "Yo‘q, orqaga",
+  "Uninstall MBSI PC": "MBSI PC ni o‘chirish", "Uninstall": "O‘chirish",
+  "To remove MBSI PC from this computer, type the six digit code from your admin. Without it MBSI PC stays.": "MBSI PC ni bu kompyuterdan o‘chirish uchun admindan olgan olti xonali kodni yozing. Kodsiz MBSI PC o‘chmaydi.",
+  "Your admin no longer manages this computer, so MBSI PC can be removed without a code.": "Admin endi bu kompyuterni boshqarmaydi, shuning uchun MBSI PC ni kodsiz o‘chirsa bo‘ladi.",
+  "MBSI PC is being removed. This window can be closed.": "MBSI PC o‘chirilmoqda. Bu oynani yopsangiz bo‘ladi.",
+  "Could not remove MBSI PC. Restart the computer and try again.": "MBSI PC ni o‘chirib bo‘lmadi. Kompyuterni qayta yoqib, yana urinib ko‘ring.",
   "If you do not see it, click the flashing shield on the taskbar.": "Ko‘rinmasa, pastdagi vazifalar panelida miltillayotgan qalqon belgisini bosing."
 };
 const UZ_PATTERNS = [
@@ -379,6 +391,33 @@ $("releaseBtn").onclick = async () => {
 };
 $("chooseUser").onclick = async () => { await call("/local/choose", { role: "user" }); refresh(); };
 
+$("uninstallBtn").onclick = async () => {
+  const needsCode = !$("uninstallCode").classList.contains("hidden");
+  const code = $("uninstallCode").value.trim();
+  $("uninstallError").textContent = "";
+  if (needsCode && !/^[0-9]{6}$/.test(code)) { $("uninstallError").textContent = "Type all six digits."; return; }
+  $("uninstallBtn").disabled = true;
+  let res;
+  try { res = await call("/local/uninstall", { code }); } catch (e) { res = { status: 0, data: {} }; }
+  $("uninstallCode").value = "";
+  const { status, data } = res;
+  if (status === 200) {
+    $("uninstallError").textContent = "MBSI PC is being removed. This window can be closed.";
+    return;
+  }
+  $("uninstallBtn").disabled = false;
+  const messages = {
+    400: "Type all six digits.",
+    403: "That code is not right. Tries left: " + (data.attemptsLeft ?? 0) + ".",
+    409: data.error === "no_code" ? "Your admin has not set a release code yet. Ask them to remove this computer in the admin panel." : "Could not remove MBSI PC. Restart the computer and try again.",
+    429: "Too many wrong tries. Wait " + Math.ceil((data.retryAfter || 900) / 60) + " minutes and try again.",
+    503: "Waiting for your admin's computer. Nothing has changed yet. Join the same network as your admin and try again."
+  };
+  $("uninstallError").textContent = messages[status] || "Could not remove MBSI PC. Restart the computer and try again.";
+  refresh();
+};
+$("uninstallCode").onkeydown = (e) => { if (e.key === "Enter") $("uninstallBtn").click(); };
+
 async function signIn() {
   if (busy) return;
   busy = true;
@@ -443,6 +482,18 @@ function renderAgent(s) {
   $("aChip").textContent = label;
   $("aStateText").textContent = text;
   $("releaseCard").classList.toggle("hidden", !s.linked);
+  // Opened from Windows' list of programs (Uninstall).
+  const uninstall = location.hash === "#uninstall";
+  const wasHidden = $("uninstallCard").classList.contains("hidden");
+  $("uninstallCard").classList.toggle("hidden", !uninstall);
+  $("uninstallCode").classList.toggle("hidden", !s.linked);
+  $("uninstallText").textContent = s.linked
+    ? "To remove MBSI PC from this computer, type the six digit code from your admin. Without it MBSI PC stays."
+    : "Your admin no longer manages this computer, so MBSI PC can be removed without a code.";
+  if (uninstall && wasHidden) {
+    $("uninstallCard").scrollIntoView();
+    if (s.linked) $("uninstallCode").focus();
+  }
 
   fillList($("aPrograms"), s.blockedPrograms || [], "No blocked programs.");
   fillList($("aSites"), s.blockedSites || [], "No blocked websites.");

@@ -14,7 +14,7 @@ param([switch]$Install)
 
 $ErrorActionPreference = 'Stop'
 $AppName = 'Curbox for PC'
-$Version = '3.2.0'
+$Version = '3.3.0'
 $Here = $PSScriptRoot
 
 function Find-Jdk {

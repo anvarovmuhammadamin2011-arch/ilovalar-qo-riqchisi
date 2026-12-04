@@ -25,6 +25,10 @@ final class PcWindows implements PcOs {
     static final String SID_SYSTEM = "*S-1-5-18";
     static final String SID_ADMINS = "*S-1-5-32-544";
     static final String SID_USERS = "*S-1-5-32-545";
+    /** Everyone signed in at the keyboard; tasks running as SYSTEM are not in it. */
+    static final String SID_INTERACTIVE = "*S-1-5-4";
+    static final String UNINSTALL_KEY_REG = "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MBSI PC";
+    static final String REMOVE_TASK = "MBSI Remove";
 
     /** Never closed, even when an admin blocks them: Windows needs them, or Curbox does. */
     static final Set<String> ESSENTIAL = Set.of(
@@ -377,6 +381,123 @@ final class PcWindows implements PcOs {
     /** The public folder's own rights already let users read it. */
     @Override
     public void makeReadable(Path file) {
+    }
+
+    /**
+     * Denied to INTERACTIVE, everyone signed in at the computer, elevated administrators
+     * included: deleting and writing. The agent runs as SYSTEM in a task, without that group,
+     * so it still can. A Windows administrator could take the folder over by hand; the panel
+     * already says when such an account is signed in.
+     */
+    @Override
+    public void lockInstall(Path installDir, Path agentDir, boolean on) {
+        for (Path dir : new Path[] {installDir, agentDir}) {
+            if (dir == null || !Files.isDirectory(dir)) continue;
+            if (on) {
+                CurboxAdmin.runQuietly("icacls", dir.toString(), "/deny", SID_INTERACTIVE + ":(OI)(CI)(DE,DC,WD,AD,WEA,WA)", "/Q");
+            } else {
+                CurboxAdmin.runQuietly("icacls", dir.toString(), "/remove:d", SID_INTERACTIVE, "/Q");
+            }
+        }
+    }
+
+    static volatile String uninstallWritten = "";
+
+    /** "Settings > Apps > MBSI PC > Uninstall" runs the app with --uninstall, which asks for the code. */
+    @Override
+    public void registerUninstall(String appPath) {
+        if (appPath == null) return;
+        boolean present = CurboxAdmin.runQuietly("reg", "query", UNINSTALL_KEY_REG, "/v", "UninstallString") == 0;
+        if (present && appPath.equals(uninstallWritten)) return;
+        Path exe = Paths.get(appPath);
+        String version = PcUser.APP_VERSION.replace(" (PC)", "").trim();
+        String key = "'HKLM:\\" + UNINSTALL_KEY_REG.substring("HKLM\\".length()) + "'";
+        String script = String.join("\n",
+            "$k = " + key,
+            "New-Item -Path $k -Force | Out-Null",
+            "Set-ItemProperty -Path $k -Name DisplayName -Value 'MBSI PC'",
+            "Set-ItemProperty -Path $k -Name DisplayVersion -Value " + psQuote(version),
+            "Set-ItemProperty -Path $k -Name Publisher -Value 'MBSI'",
+            "Set-ItemProperty -Path $k -Name DisplayIcon -Value " + psQuote(appPath),
+            "Set-ItemProperty -Path $k -Name InstallLocation -Value " + psQuote(exe.getParent().toString()),
+            "Set-ItemProperty -Path $k -Name UninstallString -Value " + psQuote("\"" + appPath + "\" --uninstall"),
+            "New-ItemProperty -Path $k -Name NoModify -Value 1 -PropertyType DWord -Force | Out-Null",
+            "New-ItemProperty -Path $k -Name NoRepair -Value 1 -PropertyType DWord -Force | Out-Null");
+        String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
+        if (CurboxAdmin.runQuietly("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded) == 0) {
+            uninstallWritten = appPath;
+        }
+    }
+
+    /** A PowerShell string in single quotes, for paths and names that may hold any letter. */
+    static String psQuote(String text) {
+        return "'" + text.replace("'", "''") + "'";
+    }
+
+    /**
+     * The removal runs as its own SYSTEM task, so it outlives this process: it waits for it to
+     * end, then takes away the tasks, start up entry, running copies, folders, shortcuts and
+     * the Apps entry, and last its own task. The script travels encoded in the task, no file
+     * that someone else could change before it runs.
+     */
+    static String removalScript(String appPath, Path agentDir, long waitForPid) {
+        String install = Paths.get(appPath).getParent().toString();
+        return String.join("\n",
+            "$ErrorActionPreference = 'SilentlyContinue'",
+            "Wait-Process -Id " + waitForPid + " -Timeout 60",
+            "schtasks /End /TN " + psQuote(TASK_NAME) + " | Out-Null",
+            "schtasks /Delete /TN " + psQuote(TASK_NAME) + " /F | Out-Null",
+            "schtasks /Delete /TN " + psQuote(HELPER_TASK) + " /F | Out-Null",
+            "Remove-ItemProperty -Path " + psQuote(RUN_KEY) + " -Name " + psQuote(RUN_VALUE),
+            "$dir = " + psQuote(install + "\\"),
+            "Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }",
+            "Start-Sleep -Seconds 2",
+            "foreach ($d in @(" + psQuote(install) + ", " + psQuote(agentDir.toString()) + ")) {",
+            "  icacls $d /remove:d *S-1-5-4 /C /Q | Out-Null",
+            "  Remove-Item -LiteralPath $d -Recurse -Force",
+            "}",
+            "$places = @([Environment]::GetFolderPath('CommonDesktopDirectory'), [Environment]::GetFolderPath('CommonPrograms'))",
+            "$places += Get-ChildItem -LiteralPath (Join-Path $env:SystemDrive 'Users') -Directory | ForEach-Object { Join-Path $_.FullName 'Desktop' }",
+            "foreach ($p in $places) { foreach ($n in @('MBSI PC.lnk', 'Curbox for PC.lnk')) { Remove-Item -LiteralPath (Join-Path $p $n) -Force } }",
+            "Remove-Item -LiteralPath " + psQuote("HKLM:\\" + UNINSTALL_KEY_REG.substring("HKLM\\".length())) + " -Recurse -Force",
+            "schtasks /Delete /TN " + psQuote(REMOVE_TASK) + " /F | Out-Null");
+    }
+
+    static String removeTaskXml(String encodedScript) {
+        return "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n"
+            + "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n"
+            + "  <RegistrationInfo><Description>MBSI: removes MBSI PC after the admin's code was given.</Description></RegistrationInfo>\r\n"
+            + "  <Principals><Principal id=\"Author\"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>\r\n"
+            + "  <Settings>\r\n"
+            + "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n"
+            + "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n"
+            + "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n"
+            + "    <AllowStartOnDemand>true</AllowStartOnDemand>\r\n"
+            + "    <Enabled>true</Enabled>\r\n"
+            + "    <Hidden>true</Hidden>\r\n"
+            + "    <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>\r\n"
+            + "  </Settings>\r\n"
+            + "  <Actions Context=\"Author\"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "
+            + encodedScript + "</Arguments></Exec></Actions>\r\n"
+            + "</Task>\r\n";
+    }
+
+    @Override
+    public boolean removeEverything(String appPath, Path agentDir) {
+        if (appPath == null) return false;
+        String script = removalScript(appPath, agentDir, ProcessHandle.current().pid());
+        String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
+        try {
+            // A folder only SYSTEM and administrators can write; the agent folder goes last.
+            Files.createDirectories(agentDir);
+            Path xml = agentDir.resolve("remove-task.xml");
+            writeUtf16(xml, removeTaskXml(encoded));
+            if (CurboxAdmin.runQuietly("schtasks", "/Create", "/TN", REMOVE_TASK, "/XML", xml.toString(), "/F") != 0) return false;
+            return CurboxAdmin.runQuietly("schtasks", "/Run", "/TN", REMOVE_TASK) == 0;
+        } catch (IOException e) {
+            System.out.println("Could not start the removal: " + e);
+            return false;
+        }
     }
 
     /**

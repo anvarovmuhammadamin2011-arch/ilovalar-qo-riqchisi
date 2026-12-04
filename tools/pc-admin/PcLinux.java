@@ -18,9 +18,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 /**
- * Linux parts of the computer agent, for Ubuntu and Debian: a systemd service as root,
- * /etc/hosts, programs from .desktop files, sessions from loginctl, and a helper started by
- * the desktop's autostart in each user's session. The front window and screen need Xorg.
+ * Linux parts of the computer agent, for Ubuntu, Debian and Arch (Omarchy): a systemd service
+ * as root, /etc/hosts, programs from .desktop files, sessions from loginctl, and a helper started
+ * by the desktop's autostart in each user's session. The front window comes from Xorg (xprop)
+ * or Hyprland (hyprctl); the screen from Xorg or grim on Wayland.
  */
 final class PcLinux implements PcOs {
 
@@ -37,13 +38,17 @@ final class PcLinux implements PcOs {
         "xfce4-panel", "xfdesktop", "thunar", "cinnamon", "cinnamon-session", "nemo", "mate-session", "marco",
         "mate-panel", "caja", "plasmashell", "kwin_x11", "kwin_wayland", "dolphin", "pipewire", "wireplumber",
         "pulseaudio", "ibus-daemon", "polkitd", "networkmanager", "nm-applet", "sudo", "pkexec", "bash", "sh",
-        "xprop", "xprintidle", "gdbus", "sleep", "readlink", "awk", "loginctl", "systemd-run", "systemctl"
+        "xprop", "xprintidle", "gdbus", "sleep", "readlink", "awk", "loginctl", "systemd-run", "systemctl",
+        // Hyprland desktops such as Omarchy.
+        "hyprland", "hyprctl", "hypridle", "hyprlock", "hyprpaper", "hyprsunset", "hyprpolkitagent", "waybar", "mako",
+        "walker", "elephant", "swaybg", "swayosd-server", "uwsm", "sddm", "xdg-desktop-portal",
+        "xdg-desktop-portal-hyprland", "xdg-desktop-portal-gtk", "grim", "pgrep", "sed", "fcitx5"
     );
 
     /** Screen lockers in front mean nobody is using the computer. */
     static final Set<String> TRACK_SKIP = Set.of(
         "gnome-screensaver", "xfce4-screensaver", "light-locker", "xscreensaver", "i3lock", "cinnamon-screensaver",
-        "mate-screensaver", "kscreenlocker_greet"
+        "mate-screensaver", "kscreenlocker_greet", "hyprlock"
     );
 
     /** Folders only root can change: what is in them was installed by an admin. */
@@ -58,16 +63,30 @@ final class PcLinux implements PcOs {
     );
 
     /**
-     * Prints "pid|idle ms|program" every 5 seconds for the window in front (Xorg), with the
-     * idle time from xprintidle or GNOME's idle monitor. Ends when the helper stops reading.
+     * Prints "pid|idle ms|program" every 5 seconds for the window in front: Hyprland (Omarchy)
+     * through hyprctl, else Xorg through xprop. Idle time from xprintidle or GNOME's idle
+     * monitor; on Hyprland a locked screen (hyprlock) or logind's idle hint counts as idle.
+     * Ends when the helper stops reading.
      */
     static final String TRACKER_SCRIPT = String.join("\n",
+        "if [ -z \"$HYPRLAND_INSTANCE_SIGNATURE\" ] && [ -d \"$XDG_RUNTIME_DIR/hypr\" ]; then",
+        "  HYPRLAND_INSTANCE_SIGNATURE=$(ls -t \"$XDG_RUNTIME_DIR/hypr\" 2>/dev/null | head -n 1)",
+        "  export HYPRLAND_INSTANCE_SIGNATURE",
+        "fi",
+        "uid=$(id -u)",
         "while true; do",
-        "  w=$(xprop -root _NET_ACTIVE_WINDOW 2>/dev/null | awk '{print $NF}')",
-        "  pid=''; name=''",
-        "  case \"$w\" in 0x*) pid=$(xprop -id \"$w\" _NET_WM_PID 2>/dev/null | awk '{print $NF}');; esac",
+        "  pid=''; name=''; idle=''",
+        "  if [ -n \"$HYPRLAND_INSTANCE_SIGNATURE\" ] && command -v hyprctl >/dev/null 2>&1; then",
+        "    pid=$(hyprctl -j activewindow 2>/dev/null | sed -n 's/^.*\"pid\": *\\([0-9][0-9]*\\).*$/\\1/p' | head -n 1)",
+        "    if pgrep -x hyprlock >/dev/null 2>&1; then idle=600000;",
+        "    elif [ \"$(loginctl show-user \"$uid\" -p IdleHint --value 2>/dev/null)\" = yes ]; then idle=600000;",
+        "    else idle=0; fi",
+        "  else",
+        "    w=$(xprop -root _NET_ACTIVE_WINDOW 2>/dev/null | awk '{print $NF}')",
+        "    case \"$w\" in 0x*) pid=$(xprop -id \"$w\" _NET_WM_PID 2>/dev/null | awk '{print $NF}');; esac",
+        "  fi",
         "  case \"$pid\" in ''|*[!0-9]*) pid='';; *) name=$(basename \"$(readlink /proc/$pid/exe 2>/dev/null)\" 2>/dev/null);; esac",
-        "  idle=$(xprintidle 2>/dev/null)",
+        "  [ -z \"$idle\" ] && idle=$(xprintidle 2>/dev/null)",
         "  if [ -z \"$idle\" ]; then",
         "    idle=$(gdbus call --session --dest org.gnome.Mutter.IdleMonitor --object-path /org/gnome/Mutter/IdleMonitor/Core"
             + " --method org.gnome.Mutter.IdleMonitor.GetIdletime 2>/dev/null | tr -dc '0-9 ' | awk '{print $NF}')",
@@ -507,16 +526,95 @@ final class PcLinux implements PcOs {
                 "--setenv=XDG_RUNTIME_DIR=" + runtime,
                 "--setenv=DBUS_SESSION_BUS_ADDRESS=unix:path=" + runtime + "/bus"));
             String display = s.getOrDefault("Display", "");
+            // Hyprland (Omarchy) has no display in loginctl; its XWayland is :0, for the helper's windows.
+            if (display.isEmpty() && Files.exists(Paths.get("/tmp/.X11-unix/X0"))) display = ":0";
             if (!display.isEmpty()) cmd.add("--setenv=DISPLAY=" + display);
             Path gdmAuth = Paths.get(runtime, "gdm", "Xauthority");
             String home = s.getOrDefault("Home", "");
             if (Files.exists(gdmAuth)) cmd.add("--setenv=XAUTHORITY=" + gdmAuth);
-            else if (!home.isEmpty()) cmd.add("--setenv=XAUTHORITY=" + home + "/.Xauthority");
-            if ("wayland".equals(s.get("Type"))) cmd.add("--setenv=WAYLAND_DISPLAY=wayland-0");
+            else if (!home.isEmpty() && Files.exists(Paths.get(home, ".Xauthority"))) cmd.add("--setenv=XAUTHORITY=" + home + "/.Xauthority");
+            String wayland = newestEntry(Paths.get(runtime), "wayland-[0-9]+", false);
+            if (!wayland.isEmpty()) cmd.add("--setenv=WAYLAND_DISPLAY=" + wayland);
+            else if ("wayland".equals(s.get("Type"))) cmd.add("--setenv=WAYLAND_DISPLAY=wayland-0");
+            String hyprland = newestEntry(Paths.get(runtime, "hypr"), "[A-Za-z0-9_]{1,128}", true);
+            if (!hyprland.isEmpty()) cmd.add("--setenv=HYPRLAND_INSTANCE_SIGNATURE=" + hyprland);
             cmd.add(app);
             cmd.add("--helper");
             CurboxAdmin.runQuietly(cmd.toArray(new String[0]));
         }
+    }
+
+    /** The newest file (or folder) in dir whose name matches: a Wayland socket, Hyprland's instance. */
+    static String newestEntry(Path dir, String pattern, boolean folders) {
+        String best = "";
+        long bestTime = Long.MIN_VALUE;
+        try (Stream<Path> list = Files.list(dir)) {
+            for (Path p : (Iterable<Path>) list::iterator) {
+                String name = p.getFileName().toString();
+                if (!name.matches(pattern) || Files.isDirectory(p) != folders) continue;
+                long time = Files.getLastModifiedTime(p).toMillis();
+                if (time > bestTime) {
+                    bestTime = time;
+                    best = name;
+                }
+            }
+        } catch (IOException e) {
+            return "";
+        }
+        return best;
+    }
+
+    // ------------------------------------------------------------ lock and removal
+
+    /** /opt/mbsi for both the .deb (/opt/mbsi/bin/mbsi) and the portable package. */
+    static Path appRoot(Path dir) {
+        if (dir == null) return null;
+        Path root = dir.getFileName() != null && "bin".equals(dir.getFileName().toString()) ? dir.getParent() : dir;
+        return root != null && root.startsWith("/opt/") ? root : null;
+    }
+
+    /**
+     * Immutable (chattr +i): not even root deletes or changes the app or its service until
+     * the flag is taken off, which an update or Uninstall with the admin's code does. A root
+     * user who knows chattr can still take it off; the panel says when such a user signs in.
+     */
+    @Override
+    public void lockInstall(Path installDir, Path agentDir, boolean on) {
+        Path root = appRoot(installDir);
+        if (root == null || !Files.isDirectory(root)) return;
+        String flag = on ? "+i" : "-i";
+        CurboxAdmin.runQuietly("chattr", "-R", flag, root.toString());
+        if (Files.exists(SERVICE_FILE)) CurboxAdmin.runQuietly("chattr", flag, SERVICE_FILE.toString());
+        if (Files.exists(AUTOSTART_FILE)) CurboxAdmin.runQuietly("chattr", flag, AUTOSTART_FILE.toString());
+    }
+
+    /**
+     * Runs as its own systemd unit, so it outlives the agent that it stops: the service, the
+     * helpers, the package (dpkg) or the copied files, the data and MBSI's part of /etc/hosts.
+     */
+    static String removalScript(Path root, Path agentDir) {
+        return String.join("\n",
+            "sleep 2",
+            "R=" + root,
+            "chattr -R -i \"$R\" 2>/dev/null",
+            "chattr -i " + SERVICE_FILE + " " + AUTOSTART_FILE + " 2>/dev/null",
+            "systemctl disable --now " + SERVICE + " 2>/dev/null",
+            // [/] keeps this script's own command line from matching.
+            "pkill -f '[/]opt/mbsi/' 2>/dev/null",
+            "if command -v dpkg >/dev/null 2>&1 && dpkg -s mbsi >/dev/null 2>&1; then dpkg -r mbsi; fi",
+            "rm -rf \"$R\" " + agentDir,
+            "rm -f /usr/bin/mbsi " + AUTOSTART_FILE + " /usr/share/applications/mbsi.desktop /usr/share/pixmaps/mbsi.png " + SERVICE_FILE,
+            "sed -i '/^# >>> Curbox for PC: websites blocked by your admin/,/^# <<< Curbox for PC/d' /etc/hosts",
+            "systemctl daemon-reload",
+            "exit 0");
+    }
+
+    @Override
+    public boolean removeEverything(String appPath, Path agentDir) {
+        Path root = appRoot(appPath == null ? null : Paths.get(appPath).getParent());
+        if (root == null || !agentDir.startsWith("/var/lib/")) return false;
+        return CurboxAdmin.runQuietly("systemd-run", "--quiet", "--collect",
+            "--unit=mbsi-remove-" + (System.currentTimeMillis() / 1000), "sh", "-c", removalScript(root, agentDir)) == 0;
     }
 
     @Override

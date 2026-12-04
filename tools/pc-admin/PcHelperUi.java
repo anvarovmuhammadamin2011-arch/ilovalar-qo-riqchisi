@@ -386,18 +386,28 @@ final class PcHelperUi {
 
     /** While the admin watches: a picture of the screen every 1.5 seconds. */
     private static void sendFrames() {
-        Robot robot;
-        try {
-            robot = new Robot();
-        } catch (Exception e) {
-            System.out.println("Live view cannot read the screen: " + e);
-            return;
+        // On Wayland (Hyprland, Omarchy) Java sees only its own XWayland windows: grim reads the screen.
+        boolean grim = waylandGrim();
+        Robot robot = null;
+        if (!grim) {
+            try {
+                robot = new Robot();
+            } catch (Exception e) {
+                System.out.println("Live view cannot read the screen: " + e);
+                return;
+            }
         }
         while (liveOn) {
             long started = System.currentTimeMillis();
             try {
-                Rectangle area = new Rectangle(Toolkit.getDefaultToolkit().getScreenSize());
-                byte[] jpeg = jpeg(scaled(robot.createScreenCapture(area)), 0.6f);
+                BufferedImage shot;
+                if (grim) {
+                    shot = grimShot();
+                } else {
+                    shot = robot.createScreenCapture(new Rectangle(Toolkit.getDefaultToolkit().getScreenSize()));
+                }
+                if (shot == null) throw new IOException("no picture of the screen");
+                byte[] jpeg = jpeg(scaled(shot), 0.6f);
                 PcHelper.Reply r = PcHelper.call("POST", "/helper/frame", jpeg, "image/jpeg");
                 if (r.code == 200) {
                     Map<String, Object> answer = PcUser.parseObject(r.text());
@@ -414,6 +424,30 @@ final class PcHelperUi {
                     return;
                 }
             }
+        }
+    }
+
+    static boolean waylandGrim() {
+        String wayland = System.getenv("WAYLAND_DISPLAY");
+        if (wayland == null || wayland.isEmpty()) return false;
+        for (String dir : new String[] {"/usr/bin", "/usr/local/bin", "/bin"}) {
+            if (new java.io.File(dir, "grim").canExecute()) return true;
+        }
+        return false;
+    }
+
+    /** One PNG of every screen from grim, read from its output. */
+    static BufferedImage grimShot() throws IOException {
+        Process p = new ProcessBuilder("grim", "-t", "png", "-").redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        try {
+            BufferedImage image = ImageIO.read(p.getInputStream());
+            p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+            return image;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } finally {
+            p.destroy();
         }
     }
 

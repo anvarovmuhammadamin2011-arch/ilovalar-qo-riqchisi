@@ -72,7 +72,7 @@ final class PcUser {
     static final String MODE_ADMIN = "admin";
     static final String MODE_USER = "user";
     static final String MODE_NONE = "none";
-    static final String APP_VERSION = "3.2.0 (PC)";
+    static final String APP_VERSION = "3.3.0 (PC)";
     static final int AGENT_PORT = CurboxAdmin.envInt("CURBOX_AGENT_PORT", 8788);
     static final int SETUP_PORT = CurboxAdmin.envInt("CURBOX_SETUP_PORT", 8789);
     static final int DEFAULT_ADMIN_PORT = 8787;
@@ -886,6 +886,9 @@ final class PcUser {
         List<String> sites = browserSites;
         if (sites != null) browserBlockOk = os().browserBlocklist(blocklistRules(sites));
         startupOk = os().repairAgentService(CurboxAdmin.APP_PATH, agentDir());
+        // Only Uninstall with the admin's code takes MBSI away, not deleting its folders.
+        os().lockInstall(installDir(), agentDir(), true);
+        os().registerUninstall(CurboxAdmin.APP_PATH);
         Boolean admin = os().adminSignedIn(os().signedInUsers());
         standardAccount = admin == null ? null : !admin;
     }
@@ -896,6 +899,7 @@ final class PcUser {
         startupOk = null;
         standardAccount = null;
         if (CurboxAdmin.PACKAGED && !DRY_RUN) {
+            os().lockInstall(installDir(), agentDir(), false);
             os().browserPolicies(false);
             os().browserBlocklist(new ArrayList<>());
         }
@@ -1131,6 +1135,114 @@ final class PcUser {
             CurboxAdmin.sendJson(ex, 409, CurboxAdmin.error("not_linked"));
             return;
         }
+        if (releaseWithCode(ex, current, code)) CurboxAdmin.sendJson(ex, 200, CurboxAdmin.ok());
+    }
+
+    /**
+     * "Uninstall" from Windows' list of programs. A managed computer needs the admin's six
+     * digit code, checked by the server like "Leave management"; one the admin already removed
+     * or released needs none. Then this agent takes MBSI away and ends.
+     */
+    static void agentUninstall(HttpExchange ex) throws IOException {
+        String code = CurboxAdmin.str(CurboxAdmin.readJsonObject(ex), "code").trim();
+        if (CurboxAdmin.APP_PATH == null || DRY_RUN) {
+            CurboxAdmin.sendJson(ex, 409, CurboxAdmin.error("not_installed"));
+            return;
+        }
+        Map<String, Object> current;
+        synchronized (AGENT_LOCK) {
+            current = link;
+        }
+        if (current != null) {
+            if (!code.matches("[0-9]{6}")) {
+                CurboxAdmin.sendJson(ex, 400, CurboxAdmin.error("code_needed"));
+                return;
+            }
+            if (!releaseWithCode(ex, current, code)) return;
+        }
+        os().lockInstall(installDir(), agentDir(), false);
+        if (!os().removeEverything(CurboxAdmin.APP_PATH, agentDir())) {
+            CurboxAdmin.sendJson(ex, 500, CurboxAdmin.error("remove_failed"));
+            return;
+        }
+        System.out.println("Uninstalling MBSI PC.");
+        CurboxAdmin.sendJson(ex, 200, CurboxAdmin.ok());
+        // The removal task waits for this process to end.
+        Thread end = new Thread(() -> {
+            try {
+                Thread.sleep(1500);
+            } catch (InterruptedException ignored) {
+            }
+            System.exit(0);
+        });
+        end.setDaemon(true);
+        end.start();
+    }
+
+    /** The folder the installed app runs from; null when run from source. */
+    static Path installDir() {
+        return CurboxAdmin.APP_PATH == null ? null : Paths.get(CurboxAdmin.APP_PATH).getParent();
+    }
+
+    /** Elevated setup steps (link, update) write into the locked folders: open them first. */
+    static void unlockForSetup() {
+        if (CurboxAdmin.APP_PATH != null && !DRY_RUN) os().lockInstall(installDir(), agentDir(), false);
+    }
+
+    /**
+     * "Uninstall" in Windows' list of programs, as the signed in user: the agent's page asks
+     * for the code. Without an agent, a computer that is not managed is removed with the
+     * administrator rights Windows asks for; a managed one waits until protection runs again.
+     */
+    static void openUninstallWindow() {
+        Map<String, Object> state = agentState();
+        if (state == null && isManaged()) {
+            os().startAgentService();
+            for (int i = 0; i < 15 && state == null; i++) {
+                try {
+                    Thread.sleep(700);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                state = agentState();
+            }
+        }
+        if (state != null) {
+            CurboxAdmin.openWindow(localUrl(AGENT_PORT) + "#uninstall");
+            return;
+        }
+        if (isManaged()) {
+            showMessage("MBSI PC is protecting this computer, but its protection is not running right now.\n"
+                + "Restart the computer, then try Uninstall again.\n\n"
+                + "MBSI PC bu kompyuterni himoya qilmoqda, lekin himoya hozir ishlamayapti.\n"
+                + "Kompyuterni qayta yoqing, keyin yana o‘chirib ko‘ring.");
+            return;
+        }
+        if (CurboxAdmin.APP_PATH != null) os().runElevated(CurboxAdmin.APP_PATH, "--uninstall-now", "");
+    }
+
+    /** Elevated: removes an install that no admin manages (no link). Refused on a linked computer. */
+    static int uninstallNow() {
+        if (CurboxAdmin.APP_PATH == null) return 2;
+        if (Files.exists(linkFile())) return 3;
+        unlockForSetup();
+        return os().removeEverything(CurboxAdmin.APP_PATH, agentDir()) ? 0 : 4;
+    }
+
+    static void showMessage(String text) {
+        try {
+            javax.swing.JOptionPane.showMessageDialog(null, text, "MBSI PC", javax.swing.JOptionPane.INFORMATION_MESSAGE);
+        } catch (Throwable t) {
+            System.out.println(text);
+        }
+    }
+
+    /**
+     * Checks the six digit code with the server; on yes (or a computer the admin already
+     * removed) the link ends and the blocks are lifted. Otherwise the server's answer is sent.
+     */
+    static boolean releaseWithCode(HttpExchange ex, Map<String, Object> current, String code) throws IOException {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("code", code);
         Response r;
@@ -1139,7 +1251,7 @@ final class PcUser {
                 CurboxAdmin.Json.write(body), CurboxAdmin.str(current, "deviceToken"));
         } catch (IOException e) {
             CurboxAdmin.sendJson(ex, 503, CurboxAdmin.error("offline"));
-            return;
+            return false;
         }
         if (r.code == 200 || r.code == 401) {
             synchronized (AGENT_LOCK) {
@@ -1152,12 +1264,12 @@ final class PcUser {
             applyRules();
             syncState = "removed";
             System.out.println("Released with the admin's code; blocks lifted.");
-            CurboxAdmin.sendJson(ex, 200, CurboxAdmin.ok());
-            return;
+            return true;
         }
         // Wrong code, lock or no code set: pass the server's answer on.
         Map<String, Object> answer = parseObject(r.body);
         CurboxAdmin.sendJson(ex, r.code, answer == null ? CurboxAdmin.error("failed") : answer);
+        return false;
     }
 
     static Map<String, Object> agentState() {
@@ -1667,6 +1779,8 @@ final class PcUser {
             if ("POST".equals(ex.getRequestMethod())) {
                 if ("/local/release".equals(path)) {
                     agentRelease(ex);
+                } else if ("/local/uninstall".equals(path)) {
+                    agentUninstall(ex);
                 } else {
                     CurboxAdmin.sendJson(ex, 404, CurboxAdmin.error("not_found"));
                 }

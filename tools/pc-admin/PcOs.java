@@ -121,6 +121,25 @@ interface PcOs {
         return null;
     }
 
+    /**
+     * With admin rights: people at the computer, administrators too, cannot delete or change
+     * the program and its data folder; the agent still can. Off before an update or removal.
+     */
+    default void lockInstall(Path installDir, Path agentDir, boolean on) {
+    }
+
+    /** With admin rights: the entry in the system's list of programs; its Uninstall asks for the admin's code. */
+    default void registerUninstall(String appPath) {
+    }
+
+    /**
+     * With admin rights: removes the program, its agent, data, shortcuts and start up entries
+     * once this process has ended. False when the removal could not be started.
+     */
+    default boolean removeEverything(String appPath, Path agentDir) {
+        return false;
+    }
+
     static PcOs current() {
         String name = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         if (name.startsWith("windows")) return PcWindows.INSTANCE;

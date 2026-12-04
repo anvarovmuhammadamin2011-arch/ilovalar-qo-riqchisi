@@ -843,6 +843,8 @@ const UZ = {
   "See the computer screen, refreshed every 1-2 seconds. The computer shows a notice while it is being viewed.": "Kompyuter ekranini ko‘ring, har 1-2 soniyada yangilanadi. Ko‘rilayotganda kompyuterda ogohlantirish chiqadi.", "Linux program, like steam": "Linux dasturi, masalan steam",
   "Windows: run the installer as an administrator, then type the address and a login.": "Windows: o‘rnatuvchini administrator sifatida ishga tushiring, so‘ng manzil va loginni kiriting.",
   "Linux (Ubuntu/Debian): sudo apt install ./mbsi_amd64.deb, then sudo mbsi --link.": "Linux (Ubuntu/Debian): sudo apt install ./mbsi_amd64.deb, so‘ng sudo mbsi --link.",
+  "Linux (Omarchy, Arch, others): tar xzf mbsi-linux.tar.gz, sudo bash mbsi/install.sh, then sudo mbsi --link.": "Linux (Omarchy, Arch va boshqalar): tar xzf mbsi-linux.tar.gz, sudo bash mbsi/install.sh, so‘ng sudo mbsi --link.",
+  "Linux package (Omarchy, Arch)": "Linux paketi (Omarchy, Arch)",
   "Students use their own computer accounts without admin rights.": "O‘quvchilar admin huquqisiz o‘z hisoblaridan foydalanadi.",
   "Newest app:": "Eng yangi ilova:",
   "When a device reaches its limit, everything except calls, emergency calls, alarms and settings is blocked until midnight.": "Qurilma limitga yetganda qo‘ng‘iroq, favqulodda chaqiruv, budilnik va sozlamalardan boshqa hamma narsa yarim tungacha bloklanadi.",
@@ -1943,13 +1945,14 @@ function pcDownloads(address) {
   const wrap = el("div", "stack pcdl");
   wrap.appendChild(el("div", "title wrap", "Add a computer"));
   const links = el("div", "inline wrap");
-  for (const [href, label] of [["/download/mbsi-pc.exe", "Windows installer"], ["/download/mbsi.deb", "Linux package (.deb)"], ["/download", "Download page"]]) {
+  for (const [href, label] of [["/download/mbsi-pc.exe", "Windows installer"], ["/download/mbsi.deb", "Linux package (.deb)"], ["/download/mbsi-linux.tar.gz", "Linux package (Omarchy, Arch)"], ["/download", "Download page"]]) {
     links.appendChild(button(label, "ghost small", "apps", () => window.open(base + href, "_blank", "noopener")));
   }
   const ol = el("ol", "steps muted small");
   ol.append(
     el("li", "", "Windows: run the installer as an administrator, then type the address and a login."),
     el("li", "", "Linux (Ubuntu/Debian): sudo apt install ./mbsi_amd64.deb, then sudo mbsi --link."),
+    el("li", "", "Linux (Omarchy, Arch, others): tar xzf mbsi-linux.tar.gz, sudo bash mbsi/install.sh, then sudo mbsi --link."),
     el("li", "", "Students use their own computer accounts without admin rights.")
   );
   wrap.append(links, ol, linkFileBox(base));

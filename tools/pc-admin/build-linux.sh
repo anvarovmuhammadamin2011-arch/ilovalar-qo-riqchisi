@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="3.2.0"
+VERSION="3.3.0"
 JDK="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}"
 for tool in javac java jar jpackage; do
     [ -x "$JDK/bin/$tool" ] || { echo "No $tool in $JDK/bin. Install JDK 17+ or set JAVA_HOME." >&2; exit 1; }
@@ -64,6 +64,11 @@ Comment=Kompyuter himoyasi holati
 Exec=/opt/mbsi/bin/mbsi
 Icon=mbsi
 Categories=Utility;
+Actions=uninstall;
+
+[Desktop Action uninstall]
+Name=MBSI ni o‘chirish (admin kodi bilan)
+Exec=/opt/mbsi/bin/mbsi --uninstall
 EOF
 
 SIZE=$(du -sk "$ROOT" | cut -f1)
@@ -105,10 +110,25 @@ fi
 exit 0
 EOF
 
+cat > "$ROOT/DEBIAN/preinst" <<'EOF'
+#!/bin/sh
+# A linked computer locks MBSI against deleting (chattr +i); an update may replace it.
+if [ "$1" = "upgrade" ] || [ "$1" = "install" ]; then
+    chattr -R -i /opt/mbsi 2>/dev/null || true
+    chattr -i /etc/systemd/system/mbsi-agent.service /etc/xdg/autostart/mbsi-helper.desktop 2>/dev/null || true
+fi
+exit 0
+EOF
+
 cat > "$ROOT/DEBIAN/prerm" <<'EOF'
 #!/bin/sh
 set -e
 if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    # Locked by a linked computer: only Uninstall with the admin's code (mbsi --uninstall) unlocks it.
+    if lsattr -d /opt/mbsi/bin 2>/dev/null | cut -d' ' -f1 | grep -q i; then
+        echo "MBSI admin boshqaruvida: uni faqat admin kodi bilan o'chirish mumkin (mbsi --uninstall)." >&2
+        exit 1
+    fi
     systemctl disable --now mbsi-agent >/dev/null 2>&1 || true
 fi
 exit 0
@@ -133,7 +153,7 @@ if [ "$1" = "purge" ]; then
 fi
 exit 0
 EOF
-chmod 0755 "$ROOT/DEBIAN/postinst" "$ROOT/DEBIAN/prerm" "$ROOT/DEBIAN/postrm"
+chmod 0755 "$ROOT/DEBIAN/preinst" "$ROOT/DEBIAN/postinst" "$ROOT/DEBIAN/prerm" "$ROOT/DEBIAN/postrm"
 
 dpkg-deb --root-owner-group --build "$ROOT" "dist/mbsi_amd64.deb"
 echo "Built dist/mbsi_amd64.deb"
