@@ -234,16 +234,19 @@ class AntiUninstallBlocker : BaseBlocker() {
         val pkg = event.packageName?.toString().orEmpty()
         if (pkg == service.packageName) return
         val passwordProtected = managed || (current.isEnabled && current.mode == AntiUninstallMode.PASSWORD)
-        // Uninstall and permission guards start only once every permission is granted and the
+        // A phone linked to an admin is guarded against uninstalling from the moment it is linked:
+        // setup never taps Uninstall, Force stop or Clear data. The permission guard, and a
+        // password set on the phone itself, start only once every permission is granted and the
         // app has been installed for ARM_DELAY_MS, so setup on a new phone is never blocked.
-        if (passwordProtected && isArmed()) {
+        if (passwordProtected && (managed || isArmed())) {
             // Tapping Uninstall, Force stop or Clear data for Curbox, or the system uninstall question.
             if (isDangerClick(event, pkg) || isUninstallDialog(event, pkg)) {
+                if (managed) neth.iecal.curbox.utils.AdminAlert.send(service, neth.iecal.curbox.utils.AdminAlert.UNINSTALL_BLOCKED)
                 bounce()
                 return
             }
             // A managed phone: a screen that turns off one of Curbox's permissions sends the user home.
-            if (managed && isOwnPermissionScreen(event, pkg)) {
+            if (managed && isArmed() && isOwnPermissionScreen(event, pkg)) {
                 bounce()
                 return
             }

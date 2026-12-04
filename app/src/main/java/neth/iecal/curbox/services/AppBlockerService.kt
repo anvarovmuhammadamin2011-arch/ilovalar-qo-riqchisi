@@ -286,6 +286,20 @@ class AppBlockerService : BaseBlockingService() {
         companionHost.start()
     }
 
+    /**
+     * Android unbinds the service when it is turned off in Settings, and also when the phone
+     * shuts down. Only the first takes it out of the enabled list: then the admin hears of it.
+     */
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (BuildConfig.SUPPORTS_ADMIN_LINK) {
+            val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+            if (!enabled.contains("$packageName/")) {
+                neth.iecal.curbox.utils.AdminAlert.send(this, neth.iecal.curbox.utils.AdminAlert.ACCESSIBILITY_OFF)
+            }
+        }
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         cleanupFeature("companions") { companionHost.stop() }

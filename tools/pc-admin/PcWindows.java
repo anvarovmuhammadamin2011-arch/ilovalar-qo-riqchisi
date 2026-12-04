@@ -441,7 +441,9 @@ final class PcWindows implements PcOs {
      * that someone else could change before it runs.
      */
     static String removalScript(String appPath, Path agentDir, long waitForPid) {
-        String install = Paths.get(appPath).getParent().toString();
+        // Plain text, not Path: the server's self test runs this on Linux, where "\" is no separator.
+        int cut = Math.max(appPath.lastIndexOf('\\'), appPath.lastIndexOf('/'));
+        String install = cut > 0 ? appPath.substring(0, cut) : appPath;
         return String.join("\n",
             "$ErrorActionPreference = 'SilentlyContinue'",
             "Wait-Process -Id " + waitForPid + " -Timeout 60",

@@ -851,6 +851,9 @@ public class CurboxAdmin {
                     case "/api/device/time-request":
                         deviceTimeRequest(ex);
                         return;
+                    case "/api/device/alert":
+                        deviceAlert(ex);
+                        return;
                     default:
                         sendJson(ex, 404, error("not_found"));
                         return;
@@ -2227,6 +2230,45 @@ public class CurboxAdmin {
             save();
         }
         sendJson(ex, 200, Map.of("ok", true, "status", "pending"));
+    }
+
+    /** What a phone tells the admin at once, before it may go silent: {type: text after the person's name}. */
+    static final Map<String, String> DEVICE_ALERTS = Map.of(
+        "uninstall_blocked", " tried to remove MBSI. It was stopped.",
+        "accessibility_off", " turned off MBSI's accessibility service: the phone is not protected.",
+        "admin_off", " turned off MBSI's uninstall protection (device admin).");
+    static final long DEVICE_ALERT_GAP_MS = 2 * 60_000L;
+
+    /**
+     * POST {type} with X-Device-Token: one of DEVICE_ALERTS, sent the moment it happens, as an
+     * uninstall may follow and the phone then never syncs again. Each type at most every 2 minutes.
+     */
+    static void deviceAlert(HttpExchange ex) throws IOException {
+        String token = header(ex, "X-Device-Token");
+        Map<String, Object> body = readJsonObject(ex);
+        String type = str(body, "type");
+        String text = DEVICE_ALERTS.get(type);
+        if (text == null) {
+            sendJson(ex, 400, error("bad_type"));
+            return;
+        }
+        synchronized (LOCK) {
+            Map<String, Object> device = token.isEmpty() ? null : findIn(devices, "token", token);
+            if (device == null) {
+                sendJson(ex, 403, error("unknown_device"));
+                return;
+            }
+            long now = System.currentTimeMillis();
+            Map<String, Object> sent = device.get("alertsSent") instanceof Map ? mapsOf(List.of(device.get("alertsSent"))).get(0) : new LinkedHashMap<>();
+            if (now - num(sent, type) >= DEVICE_ALERT_GAP_MS) {
+                sent.put(type, now);
+                device.put("alertsSent", sent);
+                logActivity(personName(device), "device_alert", type, "ok", device);
+                notifyAdmin("protection_risk", personName(device) + text, device);
+                save();
+            }
+        }
+        sendJson(ex, 200, ok());
     }
 
     /** POST {deviceId, approve, message}: yes adds the asked minutes to today; either way the phone is told. */

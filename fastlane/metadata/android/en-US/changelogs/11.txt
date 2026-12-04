@@ -1,0 +1,3 @@
+IMPROVEMENTS:
+• On a phone linked to an admin, Uninstall, Force stop and Clear data for MBSI are stopped from the moment it is linked.
+• The admin is told at once when someone tries to remove MBSI, or turns off its accessibility service or uninstall protection.
