@@ -483,6 +483,7 @@ class AdminLinkBlocker : BaseBlocker() {
                 }
                 DeviceOwnerHelper.releaseManagement(service)
                 releaseAdminUninstallProtection()
+                neth.iecal.curbox.utils.ProtectionLock.clear(service)
                 ownerChecked = false
                 neth.iecal.curbox.services.ScreenCaptureService.streaming = false
                 neth.iecal.curbox.services.ScreenCaptureService.stop(service)

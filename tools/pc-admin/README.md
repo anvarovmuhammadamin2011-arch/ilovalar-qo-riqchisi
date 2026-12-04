@@ -117,6 +117,13 @@ on `127.0.0.1:8788`. The agent:
 - blocks websites in its own marked part of the hosts file (`domain`, `www.` and
   `m.`). Only plain domains are written; paths like `youtube.com/shorts` only work on
   phones. Browsers with their own secure DNS may skip the hosts file;
+- closes "Reset this PC" (`systemreset.exe`) and System Restore (`rstrui.exe`) within 2
+  seconds, since both remove MBSI, sends the admin a `reset_blocked` alert and opens its page at
+  `#reset`. The admin's six digit code (checked against the `releaseVerifier` hash from sync, 5
+  tries, then 15 minutes locked) allows both for 15 minutes without removing MBSI. While linked
+  it keeps the recovery environment off (`reagentc /disable`, only when `/info` says Enabled), so
+  Shift+Restart has no reset either; the code's 15 minutes, unlinking and the uninstall turn it
+  back on;
 - lifts every block when the admin removes the computer.
 
 Link data for the agent lives in `%ProgramData%\Curbox for PC`. The choice of

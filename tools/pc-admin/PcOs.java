@@ -140,6 +140,23 @@ interface PcOs {
         return false;
     }
 
+    /**
+     * Programs that wipe the computer, and MBSI with it (reset, restore to an older point), as
+     * {@link #processKey} keys. A linked agent closes them unless the admin's code allowed them.
+     * None where there is no such thing (Linux).
+     */
+    default Set<String> resetPrograms() {
+        return Set.of();
+    }
+
+    /**
+     * With admin rights: turns the system's recovery environment on or off, so its own "reset"
+     * menu at start up is there or not. Its state afterwards; null when it cannot be told.
+     */
+    default Boolean recoveryEnvironment(boolean on) {
+        return null;
+    }
+
     static PcOs current() {
         String name = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         if (name.startsWith("windows")) return PcWindows.INSTANCE;

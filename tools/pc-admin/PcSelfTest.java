@@ -22,6 +22,7 @@ final class PcSelfTest {
         userNames();
         linuxParts();
         linkFile();
+        resetGuard();
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
@@ -130,6 +131,53 @@ final class PcSelfTest {
         check("windows removal ends with its own task", winRemove.trim().endsWith("schtasks /Delete /TN 'MBSI Remove' /F | Out-Null"));
         PcLinux l = PcLinux.INSTANCE;
         check("hyprland and omarchy parts are essential", l.essential().contains("hyprland") && l.essential().contains("waybar") && l.idleFrontPrograms().contains("hyprlock"));
+    }
+
+    /** Reset this PC and System Restore need the admin's code on a linked Windows computer. */
+    static void resetGuard() {
+        PcWindows w = PcWindows.INSTANCE;
+        check("reset and restore are guarded", w.resetPrograms().contains("systemreset.exe") && w.resetPrograms().contains("rstrui.exe"));
+        check("guarded names are process keys", w.resetPrograms().stream().allMatch(p -> w.blockKey(p).equals(p) && !w.essential().contains(p)));
+        check("linux guards nothing", PcLinux.INSTANCE.resetPrograms().isEmpty() && PcLinux.INSTANCE.recoveryEnvironment(false) == null);
+
+        long now = 1_000_000_000L;
+        check("guarded while linked", PcUser.resetGuarded(true, now, 0L));
+        check("not guarded when not linked", !PcUser.resetGuarded(false, now, 0L));
+        check("allowed inside the code's window", !PcUser.resetGuarded(true, now, now + PcUser.RESET_WINDOW_MS));
+        check("guarded again when the window ends", PcUser.resetGuarded(true, now + PcUser.RESET_WINDOW_MS, now + PcUser.RESET_WINDOW_MS));
+
+        check("page opens for the user who reset", PcUser.resetPromptFor("ali", "ali", now, now + 3000) == now);
+        check("page not for another user", PcUser.resetPromptFor("vali", "ali", now, now + 3000) == 0);
+        check("page for everyone when the owner is unknown", PcUser.resetPromptFor("vali", "", now, now + 3000) == now);
+        check("old reset opens no page", PcUser.resetPromptFor("ali", "ali", now, now + PcUser.RESET_PROMPT_SHOW_MS) == 0
+            && PcUser.resetPromptFor("ali", "ali", 0L, now) == 0);
+
+        String en = "\r\nWindows Recovery Environment (Windows RE) and system reset configuration\r\nInformation:\r\n\r\n"
+            + "    Windows RE status:         Enabled\r\n"
+            + "    Windows RE location:       \\\\?\\GLOBALROOT\\device\\harddisk0\\partition4\\Recovery\\WindowsRE\r\n"
+            + "    Boot Configuration Data (BCD) identifier: 5a8c1b2e-0000-11ee-9a0b-000000000000\r\n"
+            + "    Recovery image location:   \r\n    Recovery image index:      0\r\n\r\nREAGENTC.EXE: Operation Successful.\r\n";
+        check("reagentc enabled", Boolean.TRUE.equals(PcWindows.parseReagentInfo(en)));
+        check("reagentc disabled", Boolean.FALSE.equals(PcWindows.parseReagentInfo(en.replace("Enabled", "Disabled")
+            .replace("\\\\?\\GLOBALROOT\\device\\harddisk0\\partition4\\Recovery\\WindowsRE", ""))));
+        check("reagentc russian words", Boolean.FALSE.equals(PcWindows.parseReagentInfo("Состояние среды восстановления Windows:  Отключено\n"))
+            && Boolean.TRUE.equals(PcWindows.parseReagentInfo("Состояние среды восстановления Windows:  Включено\n")));
+        check("reagentc unknown is never off", PcWindows.parseReagentInfo("REAGENTC.EXE: Access is denied.\r\n") == null
+            && PcWindows.parseReagentInfo("") == null);
+
+        PcUser.CodeTries tries = new PcUser.CodeTries();
+        check("code tries count down", tries.fail(now) == 4 && tries.fail(now) == 3 && tries.lockedSeconds(now) == 0);
+        tries.fail(now);
+        tries.fail(now);
+        check("fifth wrong code locks", tries.fail(now) == 0 && tries.lockedSeconds(now) == 15 * 60);
+        check("lock ends", tries.lockedSeconds(now + PcUser.CodeTries.LOCK_MS) == 0 && tries.fail(now + PcUser.CodeTries.LOCK_MS) == 4);
+        tries.clear();
+        check("right code clears tries", tries.fail(now) == 4);
+        String verifier = CurboxAdmin.hashPassword("482913");
+        check("code checked against the server's hash", CurboxAdmin.verifyPassword("482913", verifier) && !CurboxAdmin.verifyPassword("482914", verifier));
+
+        String winRemove = PcWindows.removalScript("C:\\Program Files\\Curbox for PC\\Curbox for PC.exe", java.nio.file.Paths.get("C:\\ProgramData\\Curbox for PC"), 42);
+        check("windows removal turns recovery back on", winRemove.contains("reagentc /enable"));
     }
 
     static Map<String, Object> schedule(List<Integer> days, String start, String end) {

@@ -41,6 +41,8 @@ final class PcHelper {
     private static final String HELPER_ID = CurboxAdmin.randomHex(8);
     private static long seq = 0;
     private static String user = "";
+    /** The last stopped reset whose code page this helper opened. */
+    private static long resetShown = 0L;
 
     private PcHelper() {
     }
@@ -102,7 +104,14 @@ final class PcHelper {
     static void poll() throws IOException {
         Reply r = call("GET", "/helper/poll?user=" + URLEncoder.encode(user, "UTF-8"), null, null);
         Map<String, Object> answer = r.code == 200 ? PcUser.parseObject(r.text()) : null;
-        if (answer != null) PcHelperUi.update(answer);
+        if (answer == null) return;
+        // The agent stopped a reset this user started: its page asks for the admin's code.
+        long prompt = CurboxAdmin.num(answer, "resetPrompt");
+        if (prompt > resetShown) {
+            resetShown = prompt;
+            CurboxAdmin.openWindow(PcUser.localUrl(PcUser.AGENT_PORT) + "#reset");
+        }
+        PcHelperUi.update(answer);
     }
 
     /** Sends the use counted since the last accepted report; kept for the next try when the agent is away. */

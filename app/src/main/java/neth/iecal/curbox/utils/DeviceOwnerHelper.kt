@@ -26,6 +26,12 @@ object DeviceOwnerHelper {
         if (!isDeviceOwner(context)) return false
         return try {
             dpm(context).setUninstallBlocked(admin(context), context.packageName, blocked)
+            // A device owner can also close factory reset and safe mode (which starts the
+            // phone without MBSI) for good, where the accessibility guard only bounces.
+            for (restriction in listOf(android.os.UserManager.DISALLOW_FACTORY_RESET, android.os.UserManager.DISALLOW_SAFE_BOOT)) {
+                if (blocked) dpm(context).addUserRestriction(admin(context), restriction)
+                else dpm(context).clearUserRestriction(admin(context), restriction)
+            }
             true
         } catch (e: SecurityException) {
             Log.w(TAG, "Uninstall block not changed: ${e.message}")

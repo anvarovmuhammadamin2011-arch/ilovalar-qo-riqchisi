@@ -1185,8 +1185,12 @@ open class WarningActivity : AppCompatActivity() {
     }
 
     private fun showUninstallCode(view: ActivityAdminBlockBinding) {
-        view.tvTitle.setText(R.string.uninstall_code_title)
-        view.tvMessage.setText(R.string.uninstall_code_message)
+        // Opened from a locked Settings screen (MBSI's permissions, factory reset): the right code
+        // opens Settings for a while and MBSI stays.
+        val forSettings = intent.getBooleanExtra("code_for_settings", false)
+        view.tvTitle.setText(if (forSettings) R.string.settings_code_title else R.string.uninstall_code_title)
+        view.tvMessage.setText(if (forSettings) R.string.settings_code_message else R.string.uninstall_code_message)
+        if (forSettings) view.btnRemove.setText(R.string.settings_code_button)
         view.targetRow.visibility = View.GONE
         view.btnDetails.visibility = View.GONE
         view.codeBox.visibility = View.VISIBLE
@@ -1276,6 +1280,12 @@ open class WarningActivity : AppCompatActivity() {
                 return@launch
             }
             prefs.edit().clear().apply()
+            if (intent.getBooleanExtra("code_for_settings", false)) {
+                neth.iecal.curbox.utils.ProtectionLock.openWindow(this@WarningActivity)
+                Toast.makeText(this@WarningActivity, R.string.settings_code_done, Toast.LENGTH_LONG).show()
+                goHome()
+                return@launch
+            }
             releaseForUninstall(code, settings.adminLinkConfig)
         }
     }
@@ -1291,6 +1301,7 @@ open class WarningActivity : AppCompatActivity() {
                 }
             }
         }
+        neth.iecal.curbox.utils.ProtectionLock.clear(this)
         val store = DataStoreManager(this)
         store.updateAntiUninstallConfig { it.copy(isEnabled = false, adminManaged = false, passwordHash = "", unlockRequestedAtMs = 0L) }
         store.updateAdminLinkConfig { neth.iecal.curbox.data.models.AdminLinkConfig() }

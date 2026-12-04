@@ -1,0 +1,4 @@
+IMPROVEMENTS:
+• Once every permission is granted on a phone linked to an admin, MBSI's App info and permission screens are closed. The admin's six digit code opens them for 10 minutes.
+• Turning off MBSI's accessibility service is stopped again (it was missed because the service is named "MBSI protection").
+• Factory reset in Settings is closed on a linked phone and asks for the admin's code; the admin is told of every try.

@@ -40,6 +40,20 @@ final class PcWindows implements PcOs {
         "powershell.exe", "cmd.exe", "schtasks.exe"
     );
 
+    /**
+     * "Reset this PC" (also what Settings > System > Recovery starts) and System Restore: both
+     * take MBSI away, a restore because the point is older than MBSI.
+     */
+    static final Set<String> RESET_PROGRAMS = Set.of("systemreset.exe", "rstrui.exe");
+
+    /**
+     * The status words reagentc /info prints, lower case. English on most computers; the
+     * Russian ones in case a translated Windows translates them too. Anything else is unknown,
+     * and an unknown state is never turned off.
+     */
+    static final Set<String> RE_ENABLED = Set.of("enabled", "включено", "включен");
+    static final Set<String> RE_DISABLED = Set.of("disabled", "отключено", "отключен", "выключено", "выключен");
+
     /** The lock screen and sign in screen are in front while nobody uses the PC. */
     static final Set<String> TRACK_SKIP = Set.of("lockapp.exe", "logonui.exe", "idle.exe");
 
@@ -447,6 +461,8 @@ final class PcWindows implements PcOs {
         return String.join("\n",
             "$ErrorActionPreference = 'SilentlyContinue'",
             "Wait-Process -Id " + waitForPid + " -Timeout 60",
+            // The agent kept the recovery environment off; Reset this PC works again without MBSI.
+            "reagentc /enable | Out-Null",
             "schtasks /End /TN " + psQuote(TASK_NAME) + " | Out-Null",
             "schtasks /Delete /TN " + psQuote(TASK_NAME) + " /F | Out-Null",
             "schtasks /Delete /TN " + psQuote(HELPER_TASK) + " /F | Out-Null",
@@ -500,6 +516,59 @@ final class PcWindows implements PcOs {
             System.out.println("Could not start the removal: " + e);
             return false;
         }
+    }
+
+    @Override
+    public Set<String> resetPrograms() {
+        return RESET_PROGRAMS;
+    }
+
+    /**
+     * Off, Shift+Restart > Troubleshoot has no "Reset this PC" and Settings cannot reset either.
+     * reagentc /disable only runs when /info says Enabled; /enable runs unless it says Enabled.
+     */
+    @Override
+    public Boolean recoveryEnvironment(boolean on) {
+        Boolean state = recoveryStatus();
+        if (state != null && state == on) return state;
+        if (!on && state == null) return null;
+        CurboxAdmin.runQuietly("reagentc", on ? "/enable" : "/disable");
+        return recoveryStatus();
+    }
+
+    /** reagentc /info read; null when it failed or printed no status word known here. */
+    static Boolean recoveryStatus() {
+        try {
+            Process p = new ProcessBuilder("reagentc", "/info").redirectErrorStream(true).start();
+            byte[] out = p.getInputStream().readAllBytes();
+            if (!p.waitFor(60, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                return null;
+            }
+            // Printed in the console code page, which Java does not know here: try the likely
+            // ones. The packaged runtime has no extra charsets, so missing ones are skipped.
+            for (String charset : new String[] {"UTF-8", "IBM866", "windows-1251"}) {
+                if (!java.nio.charset.Charset.isSupported(charset)) continue;
+                Boolean state = parseReagentInfo(new String(out, java.nio.charset.Charset.forName(charset)));
+                if (state != null) return state;
+            }
+            return null;
+        } catch (Exception e) {
+            System.out.println("Could not read the recovery environment: " + e);
+            return null;
+        }
+    }
+
+    /** "Windows RE status:   Enabled" -> true; the first line whose value is a status word counts. */
+    static Boolean parseReagentInfo(String text) {
+        for (String line : text.split("\\r?\\n")) {
+            int colon = line.indexOf(':');
+            if (colon < 0) continue;
+            String value = line.substring(colon + 1).trim().toLowerCase(Locale.ROOT);
+            if (RE_DISABLED.contains(value)) return false;
+            if (RE_ENABLED.contains(value)) return true;
+        }
+        return null;
     }
 
     /**

@@ -72,7 +72,7 @@ final class PcUser {
     static final String MODE_ADMIN = "admin";
     static final String MODE_USER = "user";
     static final String MODE_NONE = "none";
-    static final String APP_VERSION = "3.3.0 (PC)";
+    static final String APP_VERSION = "3.4.0 (PC)";
     static final int AGENT_PORT = CurboxAdmin.envInt("CURBOX_AGENT_PORT", 8788);
     static final int SETUP_PORT = CurboxAdmin.envInt("CURBOX_SETUP_PORT", 8789);
     static final int DEFAULT_ADMIN_PORT = 8787;
@@ -889,6 +889,9 @@ final class PcUser {
         // Only Uninstall with the admin's code takes MBSI away, not deleting its folders.
         os().lockInstall(installDir(), agentDir(), true);
         os().registerUninstall(CurboxAdmin.APP_PATH);
+        // Checked again even without a change: a Windows admin may have turned it back on.
+        recoveryApplied = null;
+        guardRecovery();
         Boolean admin = os().adminSignedIn(os().signedInUsers());
         standardAccount = admin == null ? null : !admin;
     }
@@ -898,14 +901,202 @@ final class PcUser {
         browserDnsOk = null;
         startupOk = null;
         standardAccount = null;
+        resetAllowedUntil = 0L;
+        recoveryApplied = null;
         if (CurboxAdmin.PACKAGED && !DRY_RUN) {
             os().lockInstall(installDir(), agentDir(), false);
             os().browserPolicies(false);
             os().browserBlocklist(new ArrayList<>());
+            // Reset this PC from the start up menu works again once nobody manages the computer.
+            if (!os().resetPrograms().isEmpty()) os().recoveryEnvironment(true);
         }
         browserSites = new ArrayList<>();
         browserBlockOk = null;
     }
+
+    // ------------------------------------------------------------ reset guard (agent side)
+
+    static final long RESET_WINDOW_MS = 15 * 60_000L;
+    /** A helper that polls later than this after a stopped reset opens no page for it. */
+    static final long RESET_PROMPT_SHOW_MS = 60_000L;
+    static final long RESET_ALERT_GAP_MS = 2 * 60_000L;
+    /** Until then the admin's code allows reset and restore; 0 when it did not. */
+    static volatile long resetAllowedUntil = 0L;
+    static volatile long resetPromptAt = 0L;
+    static volatile String resetPromptUser = "";
+    static volatile long lastResetAlertMs = 0L;
+    /** The stopped program not yet reported to the admin (offline); null when none waits. */
+    static volatile String resetAlertPending = null;
+    /** What the recovery environment was last set to while linked; null: look again. */
+    static volatile Boolean recoveryApplied = null;
+    static final CodeTries RESET_TRIES = new CodeTries();
+
+    /** Reset and restore are stopped on a linked computer, except in the window the admin's code opened. */
+    static boolean resetGuarded(boolean linked, long now, long allowedUntil) {
+        return linked && now >= allowedUntil;
+    }
+
+    /**
+     * Reset this PC or System Restore would take MBSI away: it is closed, the code page opens
+     * for the person who started it, and the admin hears of it.
+     */
+    static void stopReset(ProcessHandle process, String exe, long now) {
+        String user = userKey(process.info().user().orElse(""));
+        if (!DRY_RUN && !process.destroyForcibly()) return;
+        Long previous = lastClosed.put(exe, now);
+        if (previous == null || now - previous > 30_000L) {
+            System.out.println((DRY_RUN ? "Dry run: would stop " : "Stopped ") + exe + ": a reset needs the admin's code.");
+        }
+        // One page per try, not one every two seconds while the person starts it again.
+        if (now - resetPromptAt > 10_000L) {
+            resetPromptUser = user;
+            resetPromptAt = now;
+        }
+        if (now - lastResetAlertMs >= RESET_ALERT_GAP_MS) {
+            lastResetAlertMs = now;
+            resetAlertPending = exe;
+            // Not in the two second check: the server may take seconds to answer.
+            Thread t = new Thread(() -> safely("reset alert", PcUser::sendResetAlert), "reset-alert");
+            t.setDaemon(true);
+            t.start();
+        }
+    }
+
+    /** The stopped reset as a "reset_blocked" alert; kept for the next sync while the server is away. */
+    static void sendResetAlert() {
+        String program = resetAlertPending;
+        Map<String, Object> current = readLinkSnapshot();
+        if (program == null || current == null) return;
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("type", "reset_blocked");
+        body.put("program", program);
+        Response r;
+        try {
+            r = httpPost(CurboxAdmin.str(current, "serverUrl") + "/api/device/alert",
+                CurboxAdmin.Json.write(body), CurboxAdmin.str(current, "deviceToken"));
+        } catch (IOException e) {
+            return;
+        }
+        // A 4xx (a server without this alert, a removed computer) would not take it later either.
+        if (r.code < 500) resetAlertPending = null;
+        if (r.code != 200) System.out.println("The server did not take the reset alert: " + r.code + ".");
+    }
+
+    /** When the helper of [user] should open the code page: the time of the stopped reset, or 0. */
+    static long resetPromptFor(String user, String owner, long promptAt, long now) {
+        if (promptAt <= 0 || now - promptAt >= RESET_PROMPT_SHOW_MS) return 0L;
+        return owner.isEmpty() || owner.equals(user) ? promptAt : 0L;
+    }
+
+    /**
+     * While linked, the recovery environment (Shift+Restart > Troubleshoot > Reset this PC) is
+     * off, except in the minutes the admin's code allowed. Its tool is slow, so it only runs on a
+     * change, and from guard() every 10 minutes. unguard() turns it on when the link ends.
+     */
+    static synchronized void guardRecovery() {
+        if (readLinkSnapshot() == null || os().resetPrograms().isEmpty()) return;
+        boolean want = !resetGuarded(true, System.currentTimeMillis(), resetAllowedUntil);
+        Boolean applied = recoveryApplied;
+        if (applied != null && applied == want) return;
+        recoveryApplied = want;
+        if (DRY_RUN) {
+            if (applied != null) System.out.println("Dry run: would turn the recovery environment " + (want ? "on." : "off."));
+            return;
+        }
+        if (!CurboxAdmin.PACKAGED) return;
+        Boolean state = os().recoveryEnvironment(want);
+        if (applied != null || (state != null && state != want)) {
+            System.out.println("Recovery environment: asked " + (want ? "on" : "off") + ", now "
+                + (state == null ? "unknown" : state ? "on" : "off") + ".");
+        }
+    }
+
+    /**
+     * The page a stopped reset opened: the admin's six digit code allows Reset this PC and
+     * System Restore for 15 minutes and turns the recovery environment back on. MBSI stays.
+     * The server's own check (release) would also end the link, so the code is checked here
+     * against the slow hash the server sends with each sync, as phones do offline.
+     */
+    static void agentResetAllow(HttpExchange ex) throws IOException {
+        String code = CurboxAdmin.str(CurboxAdmin.readJsonObject(ex), "code").trim();
+        if (!code.matches("[0-9]{6}")) throw new IllegalArgumentException();
+        Map<String, Object> current = readLinkSnapshot();
+        if (current == null) {
+            CurboxAdmin.sendJson(ex, 409, CurboxAdmin.error("not_linked"));
+            return;
+        }
+        if (!current.containsKey("releaseVerifier")) {
+            // No sync since this version came: the code cannot be checked yet.
+            CurboxAdmin.sendJson(ex, 503, CurboxAdmin.error("offline"));
+            return;
+        }
+        String verifier = CurboxAdmin.str(current, "releaseVerifier");
+        if (verifier.isEmpty()) {
+            CurboxAdmin.sendJson(ex, 409, CurboxAdmin.error("no_code"));
+            return;
+        }
+        long now = System.currentTimeMillis();
+        // One check at a time, so tries cannot run side by side.
+        synchronized (RESET_TRIES) {
+            long locked = RESET_TRIES.lockedSeconds(now);
+            if (locked > 0) {
+                CurboxAdmin.sendJson(ex, 429, CurboxAdmin.lockedError(locked));
+                return;
+            }
+            if (!CurboxAdmin.verifyPassword(code, verifier)) {
+                int left = RESET_TRIES.fail(now);
+                if (left == 0) {
+                    CurboxAdmin.sendJson(ex, 429, CurboxAdmin.lockedError(RESET_TRIES.lockedSeconds(now)));
+                } else {
+                    Map<String, Object> out = CurboxAdmin.error("wrong_code");
+                    out.put("attemptsLeft", left);
+                    CurboxAdmin.sendJson(ex, 403, out);
+                }
+                return;
+            }
+            RESET_TRIES.clear();
+        }
+        resetAllowedUntil = now + RESET_WINDOW_MS;
+        System.out.println("Reset and restore allowed for 15 minutes with the admin's code.");
+        safely("recovery", PcUser::guardRecovery);
+        Map<String, Object> out = CurboxAdmin.ok();
+        out.put("allowedLeftMs", RESET_WINDOW_MS);
+        CurboxAdmin.sendJson(ex, 200, out);
+    }
+
+    /** Wrong codes on this computer: five in a row lock the check for 15 minutes, like the server. */
+    static final class CodeTries {
+        static final int MAX = CurboxAdmin.MAX_LOGIN_FAILURES;
+        static final long LOCK_MS = 15 * 60_000L;
+        private int wrong = 0;
+        private long lockedUntil = 0L;
+
+        synchronized long lockedSeconds(long now) {
+            long left = lockedUntil - now;
+            return left > 0 ? (left + 999) / 1000 : 0;
+        }
+
+        /** Counts a wrong code: the tries left, 0 when the check is now locked. */
+        synchronized int fail(long now) {
+            if (lockedUntil != 0 && lockedUntil <= now) {
+                lockedUntil = 0;
+                wrong = 0;
+            }
+            wrong++;
+            if (wrong >= MAX) {
+                wrong = 0;
+                lockedUntil = now + LOCK_MS;
+                return 0;
+            }
+            return MAX - wrong;
+        }
+
+        synchronized void clear() {
+            wrong = 0;
+            lockedUntil = 0;
+        }
+    }
+
     static volatile long agentStartedMs = 0L;
     static volatile long lastHelperStartMs = 0L;
     static final Map<String, Long> helperSeen = new ConcurrentHashMap<>();
@@ -992,6 +1183,9 @@ final class PcUser {
             out.put("linked", readLinkSnapshot() != null);
             out.put("state", syncState);
             PcFeatures.addToPoll(out, user);
+            // The agent cannot open windows on the desktop; the helper opens the code page.
+            long prompt = resetPromptFor(user, resetPromptUser, resetPromptAt, now);
+            if (prompt > 0) out.put("resetPrompt", prompt);
             CurboxAdmin.sendJson(ex, 200, out);
             return;
         }
@@ -1339,6 +1533,8 @@ final class PcUser {
         timer.scheduleWithFixedDelay(() -> safely("schedules", PcUser::applyRules), 30, 30, TimeUnit.SECONDS);
         timer.scheduleWithFixedDelay(() -> safely("helpers", PcUser::checkHelpers), HELPER_CHECK_MS, HELPER_CHECK_MS, TimeUnit.MILLISECONDS);
         timer.scheduleWithFixedDelay(() -> safely("guard", PcUser::guard), 20_000L, GUARD_MS, TimeUnit.MILLISECONDS);
+        // Turns the recovery environment off again when the 15 minutes the code allowed are over.
+        timer.scheduleWithFixedDelay(() -> safely("recovery", PcUser::guardRecovery), 30, 30, TimeUnit.SECONDS);
         System.out.println("Agent running. Linked: " + (link != null) + ". Hosts: " + hostsFile());
     }
 
@@ -1457,6 +1653,8 @@ final class PcUser {
         rules.put("dailyLimitMinutes", CurboxAdmin.num(parsed, "dailyLimitMinutes"));
         rules.put("schedules", parsed.get("schedules") instanceof List ? parsed.get("schedules") : new ArrayList<>());
         rules.put("policyVersion", CurboxAdmin.num(parsed, "policyVersion"));
+        // The slow hash of the admin's code, never the code: checks the code that allows a reset.
+        String verifier = parsed.containsKey("releaseVerifier") ? CurboxAdmin.str(parsed, "releaseVerifier") : null;
         boolean changed = false;
         synchronized (AGENT_LOCK) {
             if (link == null) return;
@@ -1466,7 +1664,9 @@ final class PcUser {
                     changed = true;
                 }
             }
-            if (changed) writeAtomic(linkFile(), CurboxAdmin.Json.write(link));
+            boolean newVerifier = verifier != null && !verifier.equals(link.get("releaseVerifier"));
+            if (newVerifier) link.put("releaseVerifier", verifier);
+            if (changed || newVerifier) writeAtomic(linkFile(), CurboxAdmin.Json.write(link));
         }
         if (changed) {
             applyRules();
@@ -1475,6 +1675,7 @@ final class PcUser {
         }
         lastSyncMs = now;
         syncState = pending ? "pending" : "connected";
+        if (resetAlertPending != null) sendResetAlert();
         followMove(CurboxAdmin.str(parsed, "moveTo"), current);
     }
 
@@ -1666,17 +1867,25 @@ final class PcUser {
         return 0L;
     }
 
-    /** Closes running blocked programs, and new ones that wait for the admin. Runs every two seconds. */
+    /**
+     * Closes running blocked programs, new ones that wait for the admin, and on a linked
+     * computer a reset or restore without the admin's code. Runs every two seconds.
+     */
     static void enforce() {
         Set<String> blocked = blockedExes;
-        if (blocked.isEmpty() && !PcFeatures.installApproval) return;
-        long self = ProcessHandle.current().pid();
         long now = System.currentTimeMillis();
+        Set<String> resets = resetGuarded(readLinkSnapshot() != null, now, resetAllowedUntil) ? os().resetPrograms() : Set.of();
+        if (blocked.isEmpty() && !PcFeatures.installApproval && resets.isEmpty()) return;
+        long self = ProcessHandle.current().pid();
         ProcessHandle.allProcesses().forEach(process -> {
             try {
                 if (process.pid() == self) return;
                 String exe = os().processKey(process);
                 if (exe == null || os().essential().contains(exe)) return;
+                if (resets.contains(exe)) {
+                    stopReset(process, exe, now);
+                    return;
+                }
                 if (!blocked.contains(exe) && !PcFeatures.shouldHold(process, exe, now)) return;
                 if (DRY_RUN) {
                     Long previous = lastClosed.put(exe, now);
@@ -1781,6 +1990,8 @@ final class PcUser {
                     agentRelease(ex);
                 } else if ("/local/uninstall".equals(path)) {
                     agentUninstall(ex);
+                } else if ("/local/reset-allow".equals(path)) {
+                    agentResetAllow(ex);
                 } else {
                     CurboxAdmin.sendJson(ex, 404, CurboxAdmin.error("not_found"));
                 }
@@ -1815,6 +2026,7 @@ final class PcUser {
                 for (String exe : blockedExes) blockedPrograms.add(labels.getOrDefault(exe, exe));
                 out.put("blockedPrograms", blockedPrograms);
                 out.put("blockedSites", stringList(current.get("blockedSites")));
+                out.put("resetAllowedLeftMs", Math.max(0L, resetAllowedUntil - System.currentTimeMillis()));
             }
             CurboxAdmin.sendJson(ex, 200, out);
         } catch (IllegalArgumentException e) {

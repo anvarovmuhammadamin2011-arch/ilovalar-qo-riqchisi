@@ -2236,7 +2236,9 @@ public class CurboxAdmin {
     static final Map<String, String> DEVICE_ALERTS = Map.of(
         "uninstall_blocked", " tried to remove MBSI. It was stopped.",
         "accessibility_off", " turned off MBSI's accessibility service: the phone is not protected.",
-        "admin_off", " turned off MBSI's uninstall protection (device admin).");
+        "admin_off", " turned off MBSI's uninstall protection (device admin).",
+        "permissions_blocked", " tried to open MBSI's permissions. It was stopped.",
+        "reset_blocked", " tried to reset the device to factory settings. It was stopped.");
     static final long DEVICE_ALERT_GAP_MS = 2 * 60_000L;
 
     /**

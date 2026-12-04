@@ -20,6 +20,8 @@ object AdminAlert {
     const val UNINSTALL_BLOCKED = "uninstall_blocked"
     const val ACCESSIBILITY_OFF = "accessibility_off"
     const val ADMIN_OFF = "admin_off"
+    const val PERMISSIONS_BLOCKED = "permissions_blocked"
+    const val RESET_BLOCKED = "reset_blocked"
 
     private const val TAG = "AdminAlert"
     // The server also keeps each type to once every 2 minutes; this only saves needless calls.

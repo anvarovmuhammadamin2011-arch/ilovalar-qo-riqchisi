@@ -653,6 +653,7 @@ class ProtectionActivity : AppCompatActivity(), FixedBrandColors {
             withContext(Dispatchers.IO) { DeviceOwnerHelper.releaseManagement(this@ProtectionActivity) }
             val token = config.deviceToken
             dataStore.updateAdminLinkConfig { if (it.deviceToken == token) AdminLinkConfig() else it }
+            neth.iecal.curbox.utils.ProtectionLock.clear(this@ProtectionActivity)
             if (antiUninstall.adminManaged) {
                 dataStore.updateAntiUninstallConfig {
                     it.copy(isEnabled = false, adminManaged = false, passwordHash = "", unlockRequestedAtMs = 0L)

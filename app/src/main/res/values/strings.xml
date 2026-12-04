@@ -1498,6 +1498,10 @@
     <string name="uninstall_code_message">This phone is managed by your admin. To remove or turn off MBSI, type the six digit code from your admin.</string>
     <string name="uninstall_code_button">Unlock removal</string>
     <string name="uninstall_code_done">Done. Tap OK to remove MBSI.</string>
+    <string name="settings_code_title">Protected settings</string>
+    <string name="settings_code_message">MBSI\'s permissions and factory reset are locked by your admin. To open them for 10 minutes, type the six digit code from your admin.</string>
+    <string name="settings_code_button">Open for 10 minutes</string>
+    <string name="settings_code_done">Settings are open for 10 minutes.</string>
     <string name="protection_grant_all">Give permission to manage</string>
     <string name="protection_grant_all_title">Permission to manage this phone</string>
     <string name="protection_grant_all_body">So your admin can manage this phone, MBSI needs:\n\n• notifications\n• the MBSI service (Accessibility)\n• showing block messages\n• running in the background\n• uninstall protection with your admin\'s code\n\nAndroid asks for each one on its own screen. MBSI opens them one after another. Turn each one on, then come back.</string>

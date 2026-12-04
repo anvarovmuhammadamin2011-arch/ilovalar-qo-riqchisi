@@ -175,6 +175,13 @@
       <div id="uninstallError" class="error"></div>
       <button class="primary" id="uninstallBtn">Uninstall</button>
     </div>
+    <div class="card hidden" id="resetCard">
+      <h2>Reset this PC was stopped</h2>
+      <div class="muted" id="resetText">Reset this PC and System Restore remove MBSI PC, so they were stopped and your admin was told. To allow them for 15 minutes, type the six digit code from your admin. MBSI PC stays until then.</div>
+      <input id="resetCode" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="Six digit code" aria-label="Six digit code" style="margin-top:12px">
+      <div id="resetError" class="error"></div>
+      <button class="primary" id="resetBtn">Allow for 15 minutes</button>
+    </div>
     <p class="muted center">Only your admin can change these rules.</p>
   </section>
 </div>
@@ -244,12 +251,19 @@ const UZ = {
   "Your admin no longer manages this computer, so MBSI PC can be removed without a code.": "Admin endi bu kompyuterni boshqarmaydi, shuning uchun MBSI PC ni kodsiz o‘chirsa bo‘ladi.",
   "MBSI PC is being removed. This window can be closed.": "MBSI PC o‘chirilmoqda. Bu oynani yopsangiz bo‘ladi.",
   "Could not remove MBSI PC. Restart the computer and try again.": "MBSI PC ni o‘chirib bo‘lmadi. Kompyuterni qayta yoqib, yana urinib ko‘ring.",
-  "If you do not see it, click the flashing shield on the taskbar.": "Ko‘rinmasa, pastdagi vazifalar panelida miltillayotgan qalqon belgisini bosing."
+  "If you do not see it, click the flashing shield on the taskbar.": "Ko‘rinmasa, pastdagi vazifalar panelida miltillayotgan qalqon belgisini bosing.",
+  "Reset this PC was stopped": "Kompyuterni tiklash to‘xtatildi",
+  "Reset this PC and System Restore remove MBSI PC, so they were stopped and your admin was told. To allow them for 15 minutes, type the six digit code from your admin. MBSI PC stays until then.": "«Reset this PC» (kompyuterni asl holiga qaytarish) va «System Restore» (tizimni tiklash) MBSI PC ni o‘chirib yuboradi, shuning uchun ular to‘xtatildi va adminga xabar berildi. Ularga 15 daqiqa ruxsat berish uchun admindan olgan olti xonali kodni yozing. Ungacha MBSI PC o‘chmaydi.",
+  "Allow for 15 minutes": "15 daqiqaga ruxsat berish",
+  "Allowed. Open Reset this PC or System Restore again now.": "Ruxsat berildi. Endi «Reset this PC» yoki «System Restore» ni qaytadan oching.",
+  "MBSI PC has not checked in with your admin since it was updated. Connect to the internet, wait a minute and try again.": "MBSI PC yangilangandan beri admin bilan bog‘lanmagan. Internetga ulaning, bir daqiqa kutib qayta urinib ko‘ring.",
+  "Could not check the code. Try again.": "Kodni tekshirib bo‘lmadi. Qayta urinib ko‘ring."
 };
 const UZ_PATTERNS = [
   [/^Signed in as (.+)\.$/, "$1 sifatida kirildi."],
   [/^That code is not right\. Tries left: (\d+)\.$/, "Kod noto‘g‘ri. Qolgan urinishlar: $1."],
-  [/^Too many wrong tries\. Wait (\d+) minutes and try again\.$/, "Juda ko‘p noto‘g‘ri urinish. $1 daqiqa kutib qayta urinib ko‘ring."]
+  [/^Too many wrong tries\. Wait (\d+) minutes and try again\.$/, "Juda ko‘p noto‘g‘ri urinish. $1 daqiqa kutib qayta urinib ko‘ring."],
+  [/^Reset this PC and System Restore are allowed for (\d+) more minutes\.$/, "«Reset this PC» va «System Restore» yana $1 daqiqa ruxsat etilgan."]
 ];
 let lang = localStorage.getItem("curboxLang") || ((navigator.language || "").toLowerCase().startsWith("uz") ? "uz" : "en");
 
@@ -418,6 +432,31 @@ $("uninstallBtn").onclick = async () => {
 };
 $("uninstallCode").onkeydown = (e) => { if (e.key === "Enter") $("uninstallBtn").click(); };
 
+// Opened by the agent after it stopped Reset this PC or System Restore. The right code allows
+// them for 15 minutes; MBSI PC is not removed.
+$("resetBtn").onclick = async () => {
+  const code = $("resetCode").value.trim();
+  $("resetError").textContent = "";
+  if (!/^[0-9]{6}$/.test(code)) { $("resetError").textContent = "Type all six digits."; return; }
+  $("resetBtn").disabled = true;
+  let res;
+  try { res = await call("/local/reset-allow", { code }); } catch (e) { res = { status: 0, data: {} }; }
+  $("resetBtn").disabled = false;
+  $("resetCode").value = "";
+  const { status, data } = res;
+  const messages = {
+    200: "Allowed. Open Reset this PC or System Restore again now.",
+    400: "Type all six digits.",
+    403: "That code is not right. Tries left: " + (data.attemptsLeft ?? 0) + ".",
+    409: data.error === "no_code" ? "Your admin has not set a release code yet. Ask them to remove this computer in the admin panel." : "This computer is not linked.",
+    429: "Too many wrong tries. Wait " + Math.ceil((data.retryAfter || 900) / 60) + " minutes and try again.",
+    503: "MBSI PC has not checked in with your admin since it was updated. Connect to the internet, wait a minute and try again."
+  };
+  $("resetError").textContent = messages[status] || "Could not check the code. Try again.";
+  refresh();
+};
+$("resetCode").onkeydown = (e) => { if (e.key === "Enter") $("resetBtn").click(); };
+
 async function signIn() {
   if (busy) return;
   busy = true;
@@ -493,6 +532,20 @@ function renderAgent(s) {
   if (uninstall && wasHidden) {
     $("uninstallCard").scrollIntoView();
     if (s.linked) $("uninstallCode").focus();
+  }
+  // Opened by the agent after it stopped a reset (#reset).
+  const reset = location.hash === "#reset" && s.linked;
+  const resetWasHidden = $("resetCard").classList.contains("hidden");
+  const resetLeft = Math.ceil((s.resetAllowedLeftMs || 0) / 60000);
+  $("resetCard").classList.toggle("hidden", !reset);
+  $("resetCode").classList.toggle("hidden", resetLeft > 0);
+  $("resetBtn").classList.toggle("hidden", resetLeft > 0);
+  $("resetText").textContent = resetLeft > 0
+    ? "Reset this PC and System Restore are allowed for " + resetLeft + " more minutes."
+    : "Reset this PC and System Restore remove MBSI PC, so they were stopped and your admin was told. To allow them for 15 minutes, type the six digit code from your admin. MBSI PC stays until then.";
+  if (reset && resetWasHidden) {
+    $("resetCard").scrollIntoView();
+    if (resetLeft === 0) $("resetCode").focus();
   }
 
   fillList($("aPrograms"), s.blockedPrograms || [], "No blocked programs.");
