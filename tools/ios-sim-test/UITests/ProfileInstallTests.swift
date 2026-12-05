@@ -57,8 +57,17 @@ final class ProfileInstallTests: XCTestCase {
         }
 
         step("open the link in Safari")
-        XCUIDevice.shared.system.open(url)
-        guard let allow = button(["Allow"], timeout: 40) else {
+        // Safari's first start can show its own welcome first: then close it and open the link again.
+        var allowButton: XCUIElement? = nil
+        for attempt in 1...3 {
+            XCUIDevice.shared.system.open(url)
+            allowButton = button(["Allow"], timeout: 25)
+            if allowButton != nil { break }
+            dump(safari, "Safari, try \(attempt)")
+            if let skip = button(["Continue", "Not Now", "Close", "OK", "Done"], timeout: 2) { skip.tap() }
+        }
+        guard let allow = allowButton else {
+            dump(springboard, "SpringBoard")
             shot("no allow")
             XCTFail("Safari did not offer the profile (no Allow button)")
             return
