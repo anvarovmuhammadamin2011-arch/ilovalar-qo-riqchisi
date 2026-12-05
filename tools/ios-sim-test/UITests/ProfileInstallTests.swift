@@ -19,6 +19,21 @@ final class ProfileInstallTests: XCTestCase {
         add(a)
     }
 
+    func find(_ app: XCUIApplication, _ predicate: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: predicate)).firstMatch
+    }
+
+    /// What is on the screen, for the run's page when a step cannot find its way.
+    func dump(_ app: XCUIApplication, _ title: String) {
+        var labels: [String] = []
+        for type in [XCUIElement.ElementType.button, .cell, .staticText] {
+            for e in app.descendants(matching: type).allElementsBoundByIndex.prefix(40) where !e.label.isEmpty {
+                if !labels.contains(e.label) { labels.append(e.label) }
+            }
+        }
+        step("\(title) shows: " + labels.prefix(50).joined(separator: " | "))
+    }
+
     /// The first button with one of these labels in Safari, Settings or SpringBoard.
     func button(_ labels: [String], timeout: TimeInterval) -> XCUIElement? {
         let end = Date().addingTimeInterval(timeout)
@@ -50,17 +65,42 @@ final class ProfileInstallTests: XCTestCase {
         }
         allow.tap()
         step("Safari: allowed the download")
-        if let close = button(["Close", "OK"], timeout: 10) { close.tap() }
-        step("profile downloaded")
+        // iOS says "Profile Downloaded" with a Close button once it has read the profile.
+        if let close = button(["Close", "OK"], timeout: 15) {
+            close.tap()
+            step("iOS: Profile Downloaded")
+        } else {
+            dump(safari, "Safari after Allow")
+            dump(springboard, "SpringBoard after Allow")
+        }
 
         settings.launch()
-        let downloaded = settings.staticTexts["Profile Downloaded"]
-        guard downloaded.waitForExistence(timeout: 20) else {
+        // "Profile Downloaded" on the first page of Settings; on some versions only under
+        // General → VPN & Device Management. A cell, a button or a text, by version.
+        var entry = find(settings, "label CONTAINS[c] 'Profile Downloaded' OR label CONTAINS[c] 'Downloaded Profile'")
+        if !entry.waitForExistence(timeout: 15) {
+            dump(settings, "Settings first page")
+            let general = find(settings, "label == 'General'")
+            if general.waitForExistence(timeout: 10) {
+                general.tap()
+                let management = find(settings, "label CONTAINS[c] 'Device Management'")
+                if management.waitForExistence(timeout: 10) {
+                    management.tap()
+                    step("Settings: opened VPN & Device Management")
+                } else {
+                    dump(settings, "General")
+                }
+            }
+            entry = find(settings, "label CONTAINS 'MBSI' OR label CONTAINS[c] 'Downloaded'")
+        }
+        guard entry.waitForExistence(timeout: 10) else {
+            dump(settings, "Settings now")
             shot("no profile downloaded")
-            XCTFail("Settings does not show Profile Downloaded")
+            XCTFail("Settings does not show the downloaded profile")
             return
         }
-        downloaded.tap()
+        step("Settings: found \(entry.label)")
+        entry.tap()
         step("Settings: opened the downloaded profile")
         shot("profile page")
         let name = settings.staticTexts.containing(NSPredicate(format: "label CONTAINS 'MBSI'")).firstMatch
@@ -82,6 +122,7 @@ final class ProfileInstallTests: XCTestCase {
             }
         }
         if !installed {
+            dump(settings, "Settings while installing")
             shot("not installed")
             XCTFail("The profile did not finish installing")
             return
