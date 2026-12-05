@@ -35,12 +35,14 @@ final class ProfileInstallTests: XCTestCase {
     }
 
     func testInstallProfile() throws {
-        let link = ProcessInfo.processInfo.environment["MBSI_PROFILE_URL"] ?? ""
-        XCTAssertFalse(link.isEmpty, "MBSI_PROFILE_URL is not set")
         continueAfterFailure = false
+        guard let link = ProcessInfo.processInfo.environment["MBSI_PROFILE_URL"], let url = URL(string: link), !link.isEmpty else {
+            XCTFail("MBSI_PROFILE_URL is not set")
+            return
+        }
 
         step("open the link in Safari")
-        XCUIDevice.shared.system.open(URL(string: link)!)
+        XCUIDevice.shared.system.open(url)
         guard let allow = button(["Allow"], timeout: 40) else {
             shot("no allow")
             XCTFail("Safari did not offer the profile (no Allow button)")

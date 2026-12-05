@@ -58,10 +58,11 @@ jobs:
           brew install xcodegen >/dev/null
           xcodegen generate
           set -o pipefail
-          xcodebuild test -project MbsiSimTest.xcodeproj -scheme Host \
+          # TEST_RUNNER_* in xcodebuild's own environment reaches the test as MBSI_PROFILE_URL.
+          TEST_RUNNER_MBSI_PROFILE_URL="$MBSI_PROFILE_URL" xcodebuild test -project MbsiSimTest.xcodeproj -scheme Host \
             -destination "platform=iOS Simulator,id=$MBSI_SIM" \
             -resultBundlePath "$RUNNER_TEMP/ios.xcresult" \
-            CODE_SIGNING_ALLOWED=NO TEST_RUNNER_MBSI_PROFILE_URL="$MBSI_PROFILE_URL" 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
 
       - name: Results on the run's page
         if: always()
