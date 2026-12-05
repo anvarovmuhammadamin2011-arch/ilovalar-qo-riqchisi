@@ -22,7 +22,7 @@ final class ProfileInstallTests: XCTestCase {
     func labels(_ element: XCUIElement, textsOnly: Bool = false) -> [String] {
         var found: [String] = []
         func walk(_ s: XCUIElementSnapshot) {
-            if found.count >= 50 { return }
+            if found.count >= 80 { return }
             if !s.label.isEmpty && !found.contains(s.label) && (!textsOnly || s.elementType == .staticText) {
                 found.append(s.label)
             }
@@ -98,37 +98,47 @@ final class ProfileInstallTests: XCTestCase {
         // Safari asks "This website is trying to download a configuration profile" with
         // Ignore and Allow. Its first start can miss the link: then it is opened again.
         step("open the link in Safari")
-        var asked: XCUIElement? = nil
-        for attempt in 1...4 {
+        // On iOS 26 this question is not an alert, so it is found by its Allow button.
+        var allowed = false
+        for attempt in 1...5 {
             XCUIDevice.shared.system.open(url)
-            if let a = alert(25), a.buttons["Allow"].exists {
-                asked = a
+            if let allow = button(["Allow"], timeout: 25) {
+                let question = labels(safari).first { $0.localizedCaseInsensitiveContains("configuration profile") }
+                step("Safari asks: \(question ?? "(no text)")")
+                allow.tap()
+                allowed = true
                 break
             }
             dump(safari, "Safari, try \(attempt)")
         }
-        guard let ask = asked else {
+        guard allowed else {
             dump(springboard, "SpringBoard")
             XCTFail("Safari did not offer the profile (no Allow)")
             return
         }
-        step("Safari asks: \(texts(ask))")
-        ask.buttons["Allow"].tap()
-        _ = ask.waitForNonExistence(timeout: 10)
         step("Safari: allowed the download")
 
-        // Then iOS says "Profile Downloaded" (or why it could not read the profile).
-        guard let said = alert(40) else {
-            dump(safari, "Safari after Allow")
+        // Then iOS says "Profile Downloaded", or why it could not read the profile.
+        let words = ["Downloaded", "Review the profile", "Invalid", "Failed", "cannot be", "could not"]
+        var message = ""
+        let end = Date().addingTimeInterval(40)
+        while message.isEmpty && Date() < end {
+            for app in [safari, springboard] {
+                if let said = labels(app).first(where: { l in words.contains { l.localizedCaseInsensitiveContains($0) } }) {
+                    message = said
+                    break
+                }
+            }
+            if message.isEmpty { Thread.sleep(forTimeInterval: 0.5) }
+        }
+        dump(safari, "Safari after Allow")
+        guard !message.isEmpty else {
             dump(springboard, "SpringBoard after Allow")
             XCTFail("iOS said nothing after Allow")
             return
         }
-        let message = texts(said)
         step("iOS says: \(message)")
-        let close = said.buttons["Close"].exists ? said.buttons["Close"] : said.buttons.firstMatch
-        close.tap()
-        guard message.localizedCaseInsensitiveContains("Downloaded") else {
+        guard message.localizedCaseInsensitiveContains("Downloaded") || message.localizedCaseInsensitiveContains("Review the profile") else {
             XCTFail("iOS did not take the profile: \(message)")
             return
         }
