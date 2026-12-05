@@ -12,6 +12,22 @@ services:
     plan: starter
     healthCheckPath: /
     autoDeploy: true
+    # Deploy only when something the image is built from changes (see the Dockerfile), so
+    # pushes of tests, docs or the phone app do not restart the server.
+    buildFilter:
+      paths:
+        - render.yaml
+        - tools/pc-admin/Dockerfile
+        - tools/pc-admin/*.java
+        - tools/pc-admin/admin.html
+        - tools/pc-admin/user.html
+        - tools/pc-admin/logo.png
+        - tools/pc-admin/favicon.ico
+        - tools/pc-admin/build-linux.sh
+        - tools/pc-admin/build-linux-portable.sh
+        - tools/pc-admin/build-mac-portable.sh
+        - tools/pc-admin/server/mbsi.apk
+        - tools/pc-admin/server/MBSI-PC-Setup.exe
     envVars:
       # The admin login name. Not a secret; change it here and redeploy to rename the account.
       - key: CURBOX_ADMIN_USER
