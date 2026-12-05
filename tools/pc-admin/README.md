@@ -229,7 +229,8 @@ which turns iCloud Private Relay off so Safari cannot skip the blocks. The iPhon
 online while it looks names up (10 minutes). Website paths (`youtube.com/shorts`), apps,
 time limits, messages and live view are not possible this way. On a personal iPhone the
 student can delete the profile (the device then goes offline in the panel); on a
-supervised iPad (Apple Configurator, Apple School Manager) it cannot be removed. A device
+supervised iPad (Apple Configurator, Apple School Manager) it cannot be removed. iOS refuses
+`ProhibitDisablement` in a profile installed by hand, so the profile leaves it out. A device
 removed in the panel keeps resolving names, unfiltered, until its profile is deleted.
 
 ## Notes

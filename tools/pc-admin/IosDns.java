@@ -182,8 +182,8 @@ final class IosDns {
             + "        <key>DNSProtocol</key>\n        <string>HTTPS</string>\n"
             + "        <key>ServerURL</key>\n        <string>" + xml(base + "/dns/" + token) + "</string>\n"
             + "      </dict>\n"
-            // Honoured on supervised devices: the student cannot turn the DNS off.
-            + "      <key>ProhibitDisablement</key>\n      <true/>\n"
+            // No ProhibitDisablement: it is for supervised devices only, and iOS refuses a
+            // profile installed by hand that has it ("contains an invalid value").
             + "    </dict>\n  </array>\n"
             + "  <key>PayloadDisplayName</key>\n  <string>MBSI · " + xml(name) + "</string>\n"
             + "  <key>PayloadDescription</key>\n  <string>MBSI maktab nazorati: bloklangan saytlar bu qurilmada ochilmaydi.</string>\n"
@@ -425,7 +425,7 @@ final class IosDns {
         }
         String xml = profileXml("https://mbsi.example.uz", "ios0011", "ab".repeat(16), "Ali <iPad>");
         if (!xml.contains("<string>https://mbsi.example.uz/dns/" + "ab".repeat(16) + "</string>") || !xml.contains("Ali &lt;iPad&gt;")
-            || !xml.contains("com.apple.dnsSettings.managed") || !xml.equals(profileXml("https://mbsi.example.uz", "ios0011", "ab".repeat(16), "Ali <iPad>"))) {
+            || !xml.contains("com.apple.dnsSettings.managed") || xml.contains("ProhibitDisablement") || !xml.equals(profileXml("https://mbsi.example.uz", "ios0011", "ab".repeat(16), "Ali <iPad>"))) {
             problems.add("ios: profile");
         }
         return problems;
