@@ -156,7 +156,8 @@ final class ProfileInstallTests: XCTestCase {
         if !entry.waitForExistence(timeout: 30) {
             dump(settings, "Settings first page")
             if openDeviceManagement() {
-                entry = find(settings, "label CONTAINS 'MBSI' OR label CONTAINS[c] 'Downloaded'")
+                // The profile's own row, not the "Downloaded Profile" section title above it.
+                entry = find(settings, "label CONTAINS 'MBSI'")
             }
         }
         guard entry.waitForExistence(timeout: 30) else {
@@ -165,14 +166,18 @@ final class ProfileInstallTests: XCTestCase {
             return
         }
         step("Settings: found \(entry.label)")
-        entry.tap()
-        let name = find(settings, "label CONTAINS 'MBSI'")
-        guard name.waitForExistence(timeout: 20) else {
-            dump(settings, "Profile page")
-            XCTFail("The profile page does not show MBSI")
+        // The profile page has an Install button; tap the row again if it did not open.
+        var opened = false
+        for _ in 1...3 {
+            entry.tap()
+            if button(["Install"], timeout: 15) != nil { opened = true; break }
+            dump(settings, "After tapping the profile")
+        }
+        guard opened else {
+            XCTFail("The profile page did not open (no Install)")
             return
         }
-        step("Settings: the profile is called \(name.label)")
+        step("Settings: opened the profile page")
 
         // Install, the warning page's Install, the confirmation's Install, then Done.
         var installed = false
