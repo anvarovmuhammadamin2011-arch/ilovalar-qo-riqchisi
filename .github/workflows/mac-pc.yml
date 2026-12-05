@@ -9,6 +9,7 @@ on:
     paths:
       - 'tools/pc-admin/**.java'
       - 'tools/pc-admin/build-mac-portable.sh'
+      - 'tools/pc-admin/test-mac-e2e.sh'
       - '.github/workflows/mac-pc.yml'
 
 permissions:
@@ -27,7 +28,9 @@ jobs:
 
       - name: Build mbsi-mac.tar.gz (runs the self test, with the live Mac checks)
         working-directory: tools/pc-admin
-        run: bash build-mac-portable.sh
+        run: |
+          set -o pipefail
+          bash build-mac-portable.sh 2>&1 | tee build.log
 
       - name: Build MBSI-Mac.pkg
         working-directory: tools/pc-admin
@@ -60,7 +63,26 @@ jobs:
       - name: Install again (an update keeps working)
         run: sudo installer -pkg tools/pc-admin/dist/MBSI-Mac.pkg -target /
 
+      # A local server, a student and a link key: links this Mac and checks blocks, lock,
+      # restart, reset guard and removal. The share that passed goes to the run's summary.
+      - name: End-to-end check on this Mac
+        run: bash tools/pc-admin/test-mac-e2e.sh
+
+      # The summary page is public; step logs need a GitHub sign in.
+      - name: Put the logs on the summary page
+        if: failure()
+        run: |
+          {
+            echo '### What went wrong'
+            echo '```'
+            tail -n 60 tools/pc-admin/build.log 2>/dev/null
+            echo '--- installer'
+            sudo grep -iE 'mbsi|postinstall|error' /var/log/install.log 2>/dev/null | tail -n 30
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: mbsi-mac
           path: |

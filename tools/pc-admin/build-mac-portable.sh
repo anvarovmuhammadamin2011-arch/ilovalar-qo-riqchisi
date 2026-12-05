@@ -190,6 +190,13 @@ Muhim:
 O'chirish faqat admin kodi bilan, Terminalda: mbsi --uninstall
 EOF
 
-# The tar entries get Unix rights here, whatever the file system the build ran on.
-tar --owner=0 --group=0 --mode='u+rwX,go+rX,go-w' -czf dist/mbsi-mac.tar.gz -C "$OUT" mbsi
+# The tar entries get Unix rights here, whatever the file system the build ran on. GNU tar
+# (Linux, Git Bash) sets them itself; the Mac's bsdtar takes them from the files.
+chmod 0755 "$OUT/mbsi/bin/mbsi" "$OUT/mbsi/install.sh"
+chmod -R u+rwX,go+rX,go-w "$OUT/mbsi"
+if tar --version 2>/dev/null | grep -q 'GNU tar'; then
+    tar --owner=0 --group=0 --mode='u+rwX,go+rX,go-w' -czf dist/mbsi-mac.tar.gz -C "$OUT" mbsi
+else
+    tar --uid 0 --gid 0 --uname root --gname wheel -czf dist/mbsi-mac.tar.gz -C "$OUT" mbsi
+fi
 echo "Built dist/mbsi-mac.tar.gz ($VERSION)"
