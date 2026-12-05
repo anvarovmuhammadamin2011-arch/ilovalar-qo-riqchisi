@@ -19,9 +19,9 @@ jobs:
   mac:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -76,7 +76,7 @@ jobs:
           tail -n 40 tools/pc-admin/build.log 2>/dev/null | show "Build log"
           sudo grep -iE 'mbsi|postinstall|error' /var/log/install.log 2>/dev/null | tail -n 25 | show "Installer log"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: mbsi-mac
