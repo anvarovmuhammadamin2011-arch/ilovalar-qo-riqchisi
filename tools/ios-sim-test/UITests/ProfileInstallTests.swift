@@ -105,7 +105,13 @@ final class ProfileInstallTests: XCTestCase {
             if let allow = button(["Allow"], timeout: 25) {
                 let question = labels(safari).first { $0.localizedCaseInsensitiveContains("configuration profile") }
                 step("Safari asks: \(question ?? "(no text)")")
-                allow.tap()
+                // A tap while the question is still sliding in is lost: tap until it is gone.
+                Thread.sleep(forTimeInterval: 1.5)
+                for _ in 1...5 {
+                    guard let b = button(["Allow"], timeout: 2) else { break }
+                    b.tap()
+                    Thread.sleep(forTimeInterval: 3)
+                }
                 allowed = true
                 break
             }
