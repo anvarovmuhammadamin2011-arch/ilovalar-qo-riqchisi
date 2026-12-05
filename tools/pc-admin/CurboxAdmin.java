@@ -78,6 +78,10 @@ public class CurboxAdmin {
     static final String MOVED_TO = movedTo();
     static final boolean SECURE_COOKIES = PUBLIC_URL.startsWith("https://");
     static final long ONLINE_WINDOW_MS = 30_000L;
+    /** Phones and computers sync every few seconds; an iPhone only shows up when it uses the internet. */
+    static long onlineWindow(Map<String, Object> device) {
+        return IosDns.isIos(device) ? IosDns.ONLINE_WINDOW_MS : ONLINE_WINDOW_MS;
+    }
     static final int MAX_BODY_BYTES = 2 * 1024 * 1024;
     static final String SESSION_COOKIE = "cbx_admin";
 
@@ -399,7 +403,7 @@ public class CurboxAdmin {
         synchronized (LOCK) {
             total = devices.size();
             for (Map<String, Object> d : devices) {
-                if (now - num(d, "lastSeen") < ONLINE_WINDOW_MS) online++;
+                if (now - num(d, "lastSeen") < onlineWindow(d)) online++;
             }
         }
         String where = addresses.isEmpty() ? "No network. Connect this computer to WiFi." : "Devices connect at " + String.join(", ", addresses) + ".";
@@ -662,6 +666,16 @@ public class CurboxAdmin {
             String method = ex.getRequestMethod();
             String path = ex.getRequestURI().getPath();
 
+            // iPhone and iPad: their encrypted DNS, and the profile that sets it up.
+            if (path.startsWith("/dns/") && (method.equals("GET") || method.equals("POST"))) {
+                IosDns.dns(ex, path);
+                return;
+            }
+            if (path.startsWith("/ios/") && method.equals("GET")) {
+                IosDns.profile(ex, path);
+                return;
+            }
+
             if (method.equals("GET")) {
                 switch (path) {
                     case "/":
@@ -826,6 +840,9 @@ public class CurboxAdmin {
                         return;
                     case "/api/admin/settings":
                         if (requireAdmin(ex)) adminSettings(ex);
+                        return;
+                    case "/api/admin/ios/add":
+                        if (requireAdmin(ex)) IosDns.adminAdd(ex);
                         return;
                     case "/api/admin/link-key":
                         if (requireAdmin(ex)) adminLinkKey(ex);
@@ -1841,8 +1858,9 @@ public class CurboxAdmin {
             for (Map<String, Object> device : devices) {
                 Map<String, Object> d = new LinkedHashMap<>(device);
                 d.remove("token");
+                d.remove("installKeyHash");
                 d.remove("newApps");
-                d.put("online", now - num(device, "lastSeen") < ONLINE_WINDOW_MS);
+                d.put("online", now - num(device, "lastSeen") < onlineWindow(device));
                 d.put("newAppPolicy", newAppPolicyOf(device));
                 d.put("installRequests", recentInstallRequests(device));
                 d.put("installAllowLeftMs", Math.max(0L, num(device, "installAllowUntil") - now));
@@ -2991,7 +3009,7 @@ public class CurboxAdmin {
         Map<String, Object> r = new LinkedHashMap<>();
         for (String key : new String[]{"id", "name", "user", "platform", "token"}) r.put(key, device.get(key));
         r.put("removedAt", now);
-        r.put("wasOnline", now - num(device, "lastSeen") < ONLINE_WINDOW_MS);
+        r.put("wasOnline", now - num(device, "lastSeen") < onlineWindow(device));
         r.put("releasedAt", 0L);
         r.put("reason", reason);
         removedDevices.removeIf(d -> id.equals(d.get("id")));

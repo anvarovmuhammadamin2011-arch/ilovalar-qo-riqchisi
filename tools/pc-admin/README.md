@@ -212,7 +212,25 @@ admin's code. Students must use Standard accounts. Live view needs Screen Record
 `java`; Safari with iCloud Private Relay can skip `/etc/hosts`.
 
 The workflow `.github/workflows/mac-pc.yml` builds the same package and `MBSI-Mac.pkg`
-on a real Mac, installs it there and runs the self test with live Mac checks.
+on a real Mac, installs it there and runs the self test with live Mac checks. Then
+`test-mac-e2e.sh` links that Mac to a local server and checks blocks, lock, restart,
+reset guard and removal; the share that passed shows as a notice on the run's page.
+
+## iPhone and iPad
+
+iOS lets no app close other apps or change the hosts file, so the server is the device's
+own encrypted DNS instead (`IosDns.java`). Needs the server on the internet (https, like
+Render). On a user, **Add iPhone or iPad** gives a link and QR code valid for 7 days; on
+the iPhone it opens in Safari and offers a profile (`com.apple.dnsSettings.managed`) whose
+DNS server is `/dns/<device token>` (DNS over HTTPS, RFC 8484). Blocked websites, from the
+device's own rules, profiles, every-device websites and schedules, get `0.0.0.0`; all
+other names go on to Cloudflare (or Google) and back. `mask.icloud.com` gets no address,
+which turns iCloud Private Relay off so Safari cannot skip the blocks. The iPhone counts as
+online while it looks names up (10 minutes). Website paths (`youtube.com/shorts`), apps,
+time limits, messages and live view are not possible this way. On a personal iPhone the
+student can delete the profile (the device then goes offline in the panel); on a
+supervised iPad (Apple Configurator, Apple School Manager) it cannot be removed. A device
+removed in the panel keeps resolving names, unfiltered, until its profile is deleted.
 
 ## Notes
 

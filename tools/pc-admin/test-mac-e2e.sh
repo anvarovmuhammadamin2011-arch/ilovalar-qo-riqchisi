@@ -17,6 +17,16 @@ CODE=$(printf '%06d' $(( $(od -An -N4 -tu4 /dev/urandom) % 900000 + 100000 )))
 PASS=0
 FAIL=0
 ROWS=""
+KEY=""
+
+# Logs go to a public page: the run's secrets never do.
+mask() {
+    local args=() s
+    for s in "$ADMIN_PW" "$STUDENT_PW" "$KEY" "$CODE"; do
+        [ -n "$s" ] && args+=(-e "s/$s/***/g")
+    done
+    sed "${args[@]}"
+}
 
 check() {
     local name=$1
@@ -25,7 +35,18 @@ check() {
         PASS=$((PASS + 1)); ROWS+="| pass | $name |"$'\n'; echo "PASS  $name"
     else
         FAIL=$((FAIL + 1)); ROWS+="| FAIL | $name |"$'\n'; echo "FAIL  $name"
+        # Annotations show on the run's page without a GitHub sign in; the summary does not.
+        [ -n "${GITHUB_ACTIONS:-}" ] && echo "::error title=Mac check failed::$name"
     fi
+    return 0
+}
+
+# annotate LEVEL TITLE: stdin as one annotation, line breaks kept.
+annotate() {
+    [ -n "${GITHUB_ACTIONS:-}" ] || return 0
+    local text
+    text=$(tail -c 3500 | sed -e 's/%/%25/g' -e 's/\r//g' | awk '{printf "%s%%0A", $0}')
+    echo "::$1 title=$2::$text"
 }
 
 # wait_for SECONDS COMMAND...: true as soon as the command is.
@@ -43,7 +64,7 @@ api() { # api PATH JSON -> response body on stdout
     curl -s -b "$COOKIES" -c "$COOKIES" -H 'Content-Type: application/json' --data-binary "$2" "$URL$1"
 }
 
-state() { curl -s -b "$COOKIES" "$URL/api/admin/state"; }
+state() { curl -s -b "$COOKIES" "$URL/api/admin/overview"; }
 
 # device FIELD: the Mac's field in the admin state (python3 ships with the runner's Xcode tools).
 device() {
@@ -152,7 +173,6 @@ $(sw_vers -productName) $(sw_vers -productVersion), $(uname -m)
 |---|---|
 $ROWS"
 if [ "$FAIL" -gt 0 ]; then
-    mask() { sed -e "s/$ADMIN_PW/***/g" -e "s/$STUDENT_PW/***/g" -e "s/$KEY/***/g" -e "s/$CODE/***/g"; }
     REPORT+="
 <details><summary>Agent log (last 60 lines)</summary>
 
@@ -169,4 +189,9 @@ $(tail -n 30 "$WORK/server.log" | mask)
 fi
 echo "$REPORT"
 [ -n "${GITHUB_STEP_SUMMARY:-}" ] && echo "$REPORT" >>"$GITHUB_STEP_SUMMARY"
+[ -n "${GITHUB_ACTIONS:-}" ] && echo "::notice title=MBSI on a real Mac::$PASS of $TOTAL checks passed ($PERCENT%)"
+if [ "$FAIL" -gt 0 ]; then
+    sudo tail -n 40 /var/log/mbsi-agent.log 2>/dev/null | mask | annotate warning "Agent log"
+    tail -n 25 "$WORK/server.log" | mask | annotate warning "Server log"
+fi
 [ "$FAIL" -eq 0 ]

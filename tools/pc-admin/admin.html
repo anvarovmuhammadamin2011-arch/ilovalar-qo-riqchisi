@@ -822,6 +822,22 @@ const UZ = {
   "No online devices to watch.": "Ko‘rish uchun onlayn qurilma yo‘q.",
   "Windows computers": "Windows kompyuterlar", "Linux computers": "Linux kompyuterlar", "Linux computer": "Linux kompyuter",
   "Mac computers": "Mac kompyuterlar", "Mac computer": "Mac kompyuter", "Mac package": "Mac paketi", "Mac app, like Steam": "Mac ilovasi, masalan Steam",
+  "iPhones and iPads": "iPhone va iPad'lar", "iPhone or iPad": "iPhone yoki iPad", "Add iPhone or iPad": "iPhone yoki iPad qo‘shish",
+  "New install link": "Yangi o‘rnatish havolasi", "Install on iPhone or iPad": "iPhone yoki iPad'ga o‘rnatish", "Next": "Keyingi",
+  "A name for it, like Ali's iPad.": "Unga nom bering, masalan Alining iPad'i.", "QR code": "QR kod", "Link": "Havola",
+  "iPhones need the server on the internet (https).": "iPhone uchun server internetda (https) bo‘lishi kerak.",
+  "Could not make the link. Try again.": "Havolani yaratib bo‘lmadi. Qayta urinib ko‘ring.",
+  "On the iPhone or iPad, scan this code with the Camera, or open the link in Safari.": "iPhone yoki iPad'da bu kodni Kamera bilan skanerlang yoki havolani Safari'da oching.",
+  "Tap Allow. Then open Settings, tap Profile Downloaded and Install.": "Allow (Ruxsat berish) ni bosing. So‘ng Settings (Sozlamalar) ni oching, Profile Downloaded va Install ni bosing.",
+  "Settings → General → VPN, DNS & Device Management → DNS: check that MBSI DNS is chosen.": "Settings → General → VPN, DNS & Device Management → DNS: MBSI DNS tanlanganini tekshiring.",
+  "Websites you block for this user stop opening on it within a minute.": "Bu foydalanuvchiga bloklagan saytlaringiz bir daqiqa ichida unda ochilmay qoladi.",
+  "The link works until": "Havola shu kungacha ishlaydi:",
+  "On iPhone MBSI blocks websites only. On a personal iPhone the student can delete the profile, and the device then goes offline here. A supervised school iPad keeps it.": "iPhone'da MBSI faqat saytlarni bloklaydi. Shaxsiy iPhone'da o‘quvchi profilni o‘chirib tashlashi mumkin, unda qurilma bu yerda oflayn bo‘lib qoladi. Maktabning supervised iPad'ida profil o‘chirilmaydi.",
+  "Block whole websites, like youtube.com, in every app and browser, through MBSI's own DNS.": "Butun saytlarni (masalan youtube.com) barcha ilova va brauzerlarda MBSI'ning o‘z DNS'i orqali bloklaydi.",
+  "Website rules from profiles, groups and schedules apply too.": "Profil, guruh va jadvaldagi sayt qoidalari ham ishlaydi.",
+  "iCloud Private Relay is turned off, so Safari cannot skip the blocks.": "iCloud Private Relay o‘chiriladi, shuning uchun Safari bloklarni chetlab o‘ta olmaydi.",
+  "Apps, time limits, messages and live view need Apple's own tools. Parts of a website, like youtube.com/shorts, are not blocked.": "Ilovalar, vaqt limiti, xabarlar va jonli ko‘rish uchun Apple'ning o‘z vositalari kerak. Sayt qismlari (youtube.com/shorts) bloklanmaydi.",
+  "On a personal iPhone the profile can be deleted in Settings; the device then goes offline here. A supervised iPad keeps it.": "Shaxsiy iPhone'da profilni Sozlamalarda o‘chirish mumkin; unda qurilma bu yerda oflayn bo‘ladi. Supervised iPad'da profil qoladi.",
   "Mac (Terminal): tar xzf mbsi-mac.tar.gz, sudo bash mbsi/install.sh, then sudo mbsi --link.": "Mac (Terminal): tar xzf mbsi-mac.tar.gz, sudo bash mbsi/install.sh, so‘ng sudo mbsi --link.",
   "Block parts of a website, like youtube.com/shorts, in Chrome, Edge, Firefox, Yandex and Brave.": "Sayt qismlarini, masalan youtube.com/shorts, Chrome, Edge, Firefox, Yandex va Brave’da bloklash.",
   "Erase All Content and Settings and macOS installers are stopped without your code.": "«Erase All Content and Settings» va macOS o‘rnatuvchilari sizning kodingizsiz to‘xtatiladi.",
@@ -1536,8 +1552,9 @@ function timeAgo(ms) {
 function isPc(d) { return d.platform === "windows" || d.platform === "linux" || d.platform === "mac"; }
 function isLinux(d) { return d.platform === "linux"; }
 function isMac(d) { return d.platform === "mac"; }
+function isIos(d) { return d.platform === "ios"; }
 // Phones can do everything; a computer only what its MBSI version reported.
-function can(d, feature) { return !isPc(d) || (d.features || []).includes(feature); }
+function can(d, feature) { return !isIos(d) && (!isPc(d) || (d.features || []).includes(feature)); }
 // The keys a built in app means on this device: Android packages, Windows or Linux programs.
 function knownKeys(k, d) { return (isPc(d) ? k[d.platform] : k.android) || []; }
 
@@ -2023,6 +2040,40 @@ function addPcDialog(u) {
     button("Download mbsi-link.txt", "ghost small", "apps", () => downloadLinkFile(u.username, 1, serverBase())));
   body.append(creds, ol, el("p", "tiny muted", "No typing: put mbsi-link.txt next to the installer and the computer links to this user by itself. The file works for one day."), links);
   modal({ title: tr("Add a computer") + " · " + userName(u), body, confirmText: "Close", wide: true });
+}
+
+/**
+ * An iPhone or iPad for user u, or a new install link for iPhone d. The iPhone opens the
+ * link in Safari and installs a profile that makes this server its DNS, so the websites
+ * blocked here stop opening on it. Needs the server on the internet (https).
+ */
+async function iosDialog(u, d) {
+  let name = "";
+  if (u) {
+    name = await modal({ title: tr("Add iPhone or iPad") + " · " + userName(u), message: "A name for it, like Ali's iPad.",
+      input: { placeholder: "iPhone" }, confirmText: "Next" });
+    if (name === false || name === null || name === undefined) return;
+  }
+  const { status, data } = await api("/api/admin/ios/add", u ? { username: u.username, name } : { deviceId: d.id });
+  if (status === 409) { toast(tr("iPhones need the server on the internet (https).")); return; }
+  if (status !== 200) { toast(tr("Could not make the link. Try again.")); return; }
+  const body = el("div", "stack");
+  const img = el("img", "qr");
+  img.src = data.qr;
+  img.alt = tr("QR code");
+  img.width = 220;
+  const ol = el("ol", "steps muted small");
+  ol.append(
+    el("li", "", "On the iPhone or iPad, scan this code with the Camera, or open the link in Safari."),
+    el("li", "", "Tap Allow. Then open Settings, tap Profile Downloaded and Install."),
+    el("li", "", "Settings → General → VPN, DNS & Device Management → DNS: check that MBSI DNS is chosen."),
+    el("li", "", "Websites you block for this user stop opening on it within a minute.")
+  );
+  body.append(img, credBox("Link", data.url, {}), ol,
+    el("p", "small muted", tr("The link works until") + " " + new Date(data.expiresAt).toLocaleDateString(LOCALE) + "."),
+    el("p", "small muted", "On iPhone MBSI blocks websites only. On a personal iPhone the student can delete the profile, and the device then goes offline here. A supervised school iPad keeps it."));
+  refresh();
+  modal({ title: tr("Install on iPhone or iPad"), body, confirmText: "Close", wide: true });
 }
 
 /**
@@ -3291,8 +3342,8 @@ const devFilter = { q: "", type: "all", state: "all", sort: "name", group: "", v
 // Ticked devices, kept while moving between pages so a category can go to all of them.
 const selected = new Set();
 
-function platformOf(d) { return isPc(d) ? d.platform : "android"; }
-function osText(d) { return d.osVersion || (isLinux(d) ? "Linux" : isMac(d) ? "macOS" : isPc(d) ? "Windows" : "Android"); }
+function platformOf(d) { return isPc(d) || isIos(d) ? d.platform : "android"; }
+function osText(d) { return d.osVersion || (isLinux(d) ? "Linux" : isMac(d) ? "macOS" : isIos(d) ? "iOS" : isPc(d) ? "Windows" : "Android"); }
 
 function selectBox(options, value, label, onChange) {
   const s = el("select");
@@ -3347,7 +3398,7 @@ function mountDevices(content) {
   search.oninput = () => { devFilter.q = search.value; redrawDevices(); };
   bar.append(
     search,
-    selectBox([["all", "All types"], ["android", "Phones"], ["windows", "Windows computers"], ["linux", "Linux computers"], ["mac", "Mac computers"]], devFilter.type, "Device type",
+    selectBox([["all", "All types"], ["android", "Phones"], ["windows", "Windows computers"], ["linux", "Linux computers"], ["mac", "Mac computers"], ["ios", "iPhones and iPads"]], devFilter.type, "Device type",
       (v) => { devFilter.type = v; redrawDevices(); }),
     selectBox([["all", "Online and offline"], ["online", "Online"], ["offline", "Offline"]], devFilter.state, "Status",
       (v) => { devFilter.state = v; redrawDevices(); }),
@@ -3708,6 +3759,10 @@ function updateDevice() {
   }
   setTitle(d.name);
   $("devTabs").querySelector('[data-tab="apps"]').textContent = isPc(d) ? "Programs" : "Apps";
+  // An iPhone only gets website rules: no apps, protection or screen to show.
+  for (const t of ["apps", "protection", "liveview"]) $("devTabs").querySelector('[data-tab="' + t + '"]').classList.toggle("hidden", isIos(d));
+  const newApps = $("devNewApps");
+  if (newApps) newApps.closest(".card").classList.toggle("hidden", isIos(d));
   if (changed("deviceHead", [d.name, d.model, d.user, d.online, d.appVersion, d.osVersion, d.focusUntil, tick()])) {
     head.replaceChildren();
     const row = el("div", "head");
@@ -3722,6 +3777,7 @@ function updateDevice() {
       extra.push(focusOn(d) ? button("Stop focus", "danger", "clock", () => setFocus([d], false, 0)) : button("Focus time", "ghost", "clock", () => focusDialog([d], false)));
     }
     if (focusOn(d)) info.appendChild(pill("Focus until " + clockTime(d.focusUntil), "warn", "clock"));
+    if (isIos(d)) extra.push(button("New install link", "ghost", "devices", () => iosDialog(null, d)));
     row.append(typeIcon(d), info, statusBadge(d), ...extra, button("Rename", "ghost", "edit", () => renameDevice(d)),
       button("Remove", "danger", "trash", async () => {
         if (await removeDevices([d.id])) location.hash = "#/devices";
@@ -3997,6 +4053,13 @@ const CAPABILITIES = {
     [true, "Block parts of a website, like youtube.com/shorts, in Chrome, Edge, Firefox, Yandex and Brave."],
     [true, "Erase All Content and Settings and macOS installers are stopped without your code."],
     [false, "Live view needs Screen Recording for MBSI in System Settings. Safari with iCloud Private Relay can skip website blocks."]
+  ],
+  ios: [
+    [true, "Block whole websites, like youtube.com, in every app and browser, through MBSI's own DNS."],
+    [true, "Website rules from profiles, groups and schedules apply too."],
+    [true, "iCloud Private Relay is turned off, so Safari cannot skip the blocks."],
+    [false, "Apps, time limits, messages and live view need Apple's own tools. Parts of a website, like youtube.com/shorts, are not blocked."],
+    [false, "On a personal iPhone the profile can be deleted in Settings; the device then goes offline here. A supervised iPad keeps it."]
   ]
 };
 
@@ -4021,7 +4084,7 @@ function updateDevOverview(d) {
   const facts = $("devFacts");
   facts.replaceChildren();
   const rows = [
-    ["Type", isLinux(d) ? "Linux computer" : isMac(d) ? "Mac computer" : isPc(d) ? "Windows computer" : "Android phone"],
+    ["Type", isLinux(d) ? "Linux computer" : isMac(d) ? "Mac computer" : isIos(d) ? "iPhone or iPad" : isPc(d) ? "Windows computer" : "Android phone"],
     ["Name", d.fullName || "Not set"],
     ["Model", d.model],
     ["User", d.user],
@@ -6739,6 +6802,7 @@ function renderUserPanel(u) {
   info.append(title, meta);
   head.append(el("div", "avatar", userInitials(u)), info,
     button("Add a computer", "ghost small", "devices", () => addPcDialog(u)),
+    button("Add iPhone or iPad", "ghost small", "devices", () => iosDialog(u, null)),
     button("Edit", "ghost small", "edit", () => editUserDialog(u)));
 
   const creds = el("div", "ucreds");

@@ -68,18 +68,13 @@ jobs:
       - name: End-to-end check on this Mac
         run: bash tools/pc-admin/test-mac-e2e.sh
 
-      # The summary page is public; step logs need a GitHub sign in.
-      - name: Put the logs on the summary page
+      # Step logs and the summary need a GitHub sign in; annotations on the run's page do not.
+      - name: Show the logs as annotations
         if: failure()
         run: |
-          {
-            echo '### What went wrong'
-            echo '```'
-            tail -n 60 tools/pc-admin/build.log 2>/dev/null
-            echo '--- installer'
-            sudo grep -iE 'mbsi|postinstall|error' /var/log/install.log 2>/dev/null | tail -n 30
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          show() { text=$(tail -c 3500 | sed -e 's/%/%25/g' -e 's/\r//g' | awk '{printf "%s%%0A", $0}'); [ -n "$text" ] && echo "::warning title=$1::$text"; }
+          tail -n 40 tools/pc-admin/build.log 2>/dev/null | show "Build log"
+          sudo grep -iE 'mbsi|postinstall|error' /var/log/install.log 2>/dev/null | tail -n 25 | show "Installer log"
 
       - uses: actions/upload-artifact@v4
         if: always()

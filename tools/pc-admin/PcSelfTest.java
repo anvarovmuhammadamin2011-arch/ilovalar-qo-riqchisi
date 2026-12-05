@@ -24,6 +24,8 @@ final class PcSelfTest {
         macParts();
         linkFile();
         resetGuard();
+        for (String problem : IosDns.selfTest()) check(problem, false);
+        check("iPhone DNS and profile", IosDns.selfTest().isEmpty());
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
