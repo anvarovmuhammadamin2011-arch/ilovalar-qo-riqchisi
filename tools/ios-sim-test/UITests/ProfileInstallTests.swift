@@ -32,27 +32,31 @@ final class ProfileInstallTests: XCTestCase {
         return found
     }
 
+    /// Where an enabled button with one of these labels is, from one snapshot; nil if none.
+    func place(_ app: XCUIApplication, _ names: [String]) -> CGRect? {
+        guard let snapshot = try? app.snapshot() else { return nil }
+        var found: CGRect? = nil
+        func walk(_ s: XCUIElementSnapshot) {
+            if found != nil { return }
+            if s.elementType == .button && names.contains(s.label) && s.isEnabled && !s.frame.isEmpty {
+                found = s.frame
+                return
+            }
+            for child in s.children { walk(child) }
+        }
+        walk(snapshot)
+        return found
+    }
+
+    /// A tap at the middle of a place on the screen.
+    func tap(_ app: XCUIApplication, _ frame: CGRect) {
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            .withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+    }
+
     /// What is on the screen, for the run's page when a step cannot find its way.
     func dump(_ app: XCUIApplication, _ title: String) {
         step("\(title) shows: " + labels(app).joined(separator: " | "))
-    }
-
-    /// The texts of an alert, e.g. "Profile Downloaded / Review the profile in Settings…".
-    func texts(_ alert: XCUIElement) -> String {
-        labels(alert, textsOnly: true).joined(separator: " / ")
-    }
-
-    /// The first alert Safari, SpringBoard or Settings shows within the time.
-    func alert(_ timeout: TimeInterval) -> XCUIElement? {
-        let end = Date().addingTimeInterval(timeout)
-        repeat {
-            for app in [safari, springboard, settings] {
-                let a = app.alerts.firstMatch
-                if a.exists { return a }
-            }
-            Thread.sleep(forTimeInterval: 0.5)
-        } while Date() < end
-        return nil
     }
 
     /// The first button with one of these labels in Safari, Settings or SpringBoard.
@@ -180,21 +184,28 @@ final class ProfileInstallTests: XCTestCase {
         step("Settings: opened the profile page")
 
         // Install, the warning page's Install, the confirmation's Install, then Done.
+        // Read from snapshots and tapped by place: while iOS installs, ordinary queries
+        // time out, and a timed-out query fails the test.
         var installed = false
-        for _ in 0..<8 {
-            if let done = button(["Done"], timeout: 3) {
-                done.tap()
+        var taps = 0
+        let installEnd = Date().addingTimeInterval(150)
+        while Date() < installEnd {
+            if let done = place(settings, ["Done"]) {
+                tap(settings, done)
                 installed = true
                 break
             }
-            if let install = button(["Install"], timeout: 8) {
-                install.tap()
-                step("Settings: tapped Install")
+            if taps < 6, let install = place(settings, ["Install"]) {
+                tap(settings, install)
+                taps += 1
+                step("Settings: tapped Install (\(taps))")
+                Thread.sleep(forTimeInterval: 3)
+                continue
             }
+            Thread.sleep(forTimeInterval: 1)
         }
         if !installed {
             dump(settings, "Settings while installing")
-            if let a = alert(1) { step("Settings alert: \(texts(a))") }
             XCTFail("The profile did not finish installing")
             return
         }
