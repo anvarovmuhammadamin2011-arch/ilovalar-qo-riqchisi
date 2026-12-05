@@ -1,0 +1,36 @@
+# An empty iPhone app and a UI test that drives Safari and Settings in the iOS Simulator:
+# it installs the MBSI profile the way a student would. Run by .github/workflows/ios-sim.yml
+# (xcodegen makes the Xcode project from this file).
+name: MbsiSimTest
+options:
+  bundleIdPrefix: uz.mbsi.simtest
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  Host:
+    type: application
+    platform: iOS
+    sources: [Host]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        CODE_SIGNING_ALLOWED: NO
+  HostUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Host
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+        TEST_TARGET_NAME: Host
+schemes:
+  Host:
+    build:
+      targets:
+        Host: all
+    test:
+      targets: [HostUITests]

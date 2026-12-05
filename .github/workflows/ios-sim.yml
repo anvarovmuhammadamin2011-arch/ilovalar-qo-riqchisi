@@ -1,0 +1,87 @@
+name: MBSI for iPhone (simulator)
+
+# Runs MBSI on GitHub's Mac, then in Apple's iOS Simulator installs the iPhone profile the
+# way a student would (Safari, then Settings) and checks whether the simulator asks the
+# MBSI DNS. Results show as annotations on the run's page, which need no GitHub sign in.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/pc-admin/IosDns.java'
+      - 'tools/ios-sim-test/**'
+      - '.github/workflows/ios-sim.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: MBSI server with a test iPhone
+        run: bash tools/ios-sim-test/server.sh
+
+      - name: Boot an iPhone simulator and trust the test certificate
+        run: |
+          SIM=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          found = []
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              if ".iOS-" not in runtime:
+                  continue
+              version = tuple(int(x) for x in runtime.split(".iOS-")[1].split("-"))
+              for d in devices:
+                  if d["name"].startswith("iPhone"):
+                      found.append((version, d["name"], d["udid"]))
+          found.sort()
+          print(found[-1][2])')
+          xcrun simctl boot "$SIM"
+          xcrun simctl bootstatus "$SIM" -b
+          xcrun simctl keychain "$SIM" add-root-cert "$MBSI_WORK/tls.pem"
+          echo "MBSI_SIM=$SIM" >> "$GITHUB_ENV"
+          NAME=$(xcrun simctl list devices | grep "$SIM" | sed 's/ (.*//' | xargs)
+          RUNTIME=$(xcrun simctl list devices | awk -v id="$SIM" '/^-- iOS/{r=$0} index($0,id){print r; exit}' | tr -d '-' | xargs)
+          echo "::notice title=Simulator::$NAME, $RUNTIME, $(xcodebuild -version | head -1)"
+
+      - name: Install the profile like a student (UI test in Safari and Settings)
+        working-directory: tools/ios-sim-test
+        run: |
+          brew install xcodegen >/dev/null
+          xcodegen generate
+          set -o pipefail
+          xcodebuild test -project MbsiSimTest.xcodeproj -scheme Host \
+            -destination "platform=iOS Simulator,id=$MBSI_SIM" \
+            -resultBundlePath "$RUNNER_TEMP/ios.xcresult" \
+            CODE_SIGNING_ALLOWED=NO TEST_RUNNER_MBSI_PROFILE_URL="$MBSI_PROFILE_URL" 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
+
+      - name: Results on the run's page
+        if: always()
+        run: |
+          show() { text=$(tail -c 3500 | sed -e 's/%/%25/g' -e 's/\r//g' | awk '{printf "%s%%0A", $0}'); [ -n "$text" ] && echo "::$1 title=$2::$text" || true; }
+          grep -E 'MBSI step:|error:|failed|passed' "$RUNNER_TEMP/xcodebuild.log" 2>/dev/null | grep -v '^\s*$' | tail -n 30 | show notice "UI test steps"
+          # Did the simulator look names up through the MBSI DNS (the server saw its token)?
+          SEEN=$(curl -s -b "$MBSI_WORK/cookies" http://127.0.0.1:8799/api/admin/overview | python3 -c '
+          import json, sys
+          for d in json.load(sys.stdin).get("devices", []):
+              if d.get("id") == sys.argv[1]:
+                  print("yes" if d.get("lastSeen", 0) > 0 else "no")
+          ' "$MBSI_DEVICE")
+          echo "::notice title=Simulator used the MBSI DNS::$SEEN"
+          tail -n 20 "$MBSI_WORK/server.log" | show warning "Server log"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-simulator
+          path: |
+            ${{ runner.temp }}/ios.xcresult
+            ${{ runner.temp }}/xcodebuild.log
