@@ -513,8 +513,26 @@ final class PcMac implements PcOs {
             "killall cfprefsd 2>/dev/null",
             "sed -i '' '/^# >>> Curbox for PC: websites blocked by your admin/,/^# <<< Curbox for PC/d' /etc/hosts",
             "dscacheutil -flushcache; killall -HUP mDNSResponder 2>/dev/null",
-            "rm -f \"$0\"",
+            "rm -f \"$0\" \"$0.plist\"",
+            // Last: ends this script's own launchd job, and with it this script.
+            "launchctl bootout system/" + REMOVER_LABEL + " 2>/dev/null",
             "exit 0");
+    }
+
+    static final String REMOVER_LABEL = "uz.mbsi.remove";
+
+    /**
+     * The removal as a launchd job of its own, run once. A child of the agent would not do:
+     * "launchctl bootout" of the agent ends every process of its job, nohup or not.
+     */
+    static String removerPlist(String script) {
+        return plistHead()
+            + "  <key>Label</key>\n  <string>" + REMOVER_LABEL + "</string>\n"
+            + args("/bin/sh", script)
+            + "  <key>RunAtLoad</key>\n  <true/>\n"
+            + "  <key>LaunchOnlyOnce</key>\n  <true/>\n"
+            + "  <key>AbandonProcessGroup</key>\n  <true/>\n"
+            + "</dict>\n</plist>\n";
     }
 
     @Override
@@ -525,10 +543,20 @@ final class PcMac implements PcOs {
             Path script = Files.createTempFile("mbsi-remove", ".sh");
             Files.write(script, removalScript(root, agentDir).getBytes(StandardCharsets.UTF_8));
             Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwx------"));
-            // Its own session (nohup, not waited for): it outlives the agent it stops.
+            Path plist = Paths.get(script + ".plist");
+            Files.write(plist, removerPlist(script.toString()).getBytes(StandardCharsets.UTF_8));
+            Files.setPosixFilePermissions(plist, PosixFilePermissions.fromString("rw-------"));
+            PcLinux.run("launchctl", "bootout", "system/" + REMOVER_LABEL);
+            Process p = new ProcessBuilder("launchctl", "bootstrap", "system", plist.toString())
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectErrorStream(true).start();
+            if (p.waitFor() == 0) return true;
+            // Not as root (a test run): the old way, which works while no agent job is booted out.
             new ProcessBuilder("/usr/bin/nohup", "/bin/sh", script.toString())
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectErrorStream(true).start();
             return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         } catch (IOException e) {
             System.out.println("Could not start the removal: " + e);
             return false;

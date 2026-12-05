@@ -144,6 +144,7 @@ final class PcSelfTest {
             && PcMac.appRoot(java.nio.file.Paths.get("/Users/ali/bin")) == null && PcMac.appRoot(java.nio.file.Paths.get("/Library")) == null);
         String remove = PcMac.removalScript(PcMac.APP_ROOT, PcMac.AGENT_DIR);
         check("mac removal quotes the data folder", remove.contains("'/Library/Application Support/MBSI'") && remove.contains("launchctl bootout system/uz.mbsi.agent"));
+        check("mac removal runs as its own launchd job", PcMac.removerPlist("/tmp/r.sh").contains("<string>uz.mbsi.remove</string>") && PcMac.removerPlist("/tmp/r.sh").contains("<key>LaunchOnlyOnce</key>") && remove.trim().endsWith("launchctl bootout system/uz.mbsi.remove 2>/dev/null\nexit 0"));
         check("mac removal keeps others' policies", remove.contains("[ -f '/Library/Managed Preferences/.mbsi-com.google.Chrome' ] && rm -f"));
         check("mac launchctl disabled", PcMac.disabled("disabled services = {\n\t\"uz.mbsi.agent\" => disabled\n}") && PcMac.disabled("\t\"uz.mbsi.agent\" => true")
             && !PcMac.disabled("\t\"uz.mbsi.agent\" => enabled") && !PcMac.disabled("\t\"other\" => disabled"));
