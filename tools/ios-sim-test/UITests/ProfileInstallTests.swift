@@ -17,18 +17,29 @@ final class ProfileInstallTests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: predicate)).firstMatch
     }
 
+    /// The labels on the screen, read from one snapshot: reading elements one by one fails
+    /// the test when the screen changes in between.
+    func labels(_ element: XCUIElement, textsOnly: Bool = false) -> [String] {
+        var found: [String] = []
+        func walk(_ s: XCUIElementSnapshot) {
+            if found.count >= 50 { return }
+            if !s.label.isEmpty && !found.contains(s.label) && (!textsOnly || s.elementType == .staticText) {
+                found.append(s.label)
+            }
+            for child in s.children { walk(child) }
+        }
+        if let snapshot = try? element.snapshot() { walk(snapshot) }
+        return found
+    }
+
     /// What is on the screen, for the run's page when a step cannot find its way.
     func dump(_ app: XCUIApplication, _ title: String) {
-        var labels: [String] = []
-        for e in app.descendants(matching: .any).allElementsBoundByIndex.prefix(150) where !e.label.isEmpty {
-            if !labels.contains(e.label) { labels.append(e.label) }
-        }
-        step("\(title) shows: " + labels.prefix(50).joined(separator: " | "))
+        step("\(title) shows: " + labels(app).joined(separator: " | "))
     }
 
     /// The texts of an alert, e.g. "Profile Downloaded / Review the profile in Settings…".
     func texts(_ alert: XCUIElement) -> String {
-        alert.staticTexts.allElementsBoundByIndex.map { $0.label }.filter { !$0.isEmpty }.joined(separator: " / ")
+        labels(alert, textsOnly: true).joined(separator: " / ")
     }
 
     /// The first alert Safari, SpringBoard or Settings shows within the time.
