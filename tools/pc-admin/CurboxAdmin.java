@@ -78,9 +78,12 @@ public class CurboxAdmin {
     static final String MOVED_TO = movedTo();
     static final boolean SECURE_COOKIES = PUBLIC_URL.startsWith("https://");
     static final long ONLINE_WINDOW_MS = 30_000L;
-    /** Phones and computers sync every few seconds; an iPhone only shows up when it uses the internet. */
+    /** An Android phone syncs every 10 seconds, and every 60 seconds while its screen is off. */
+    static final long PHONE_ONLINE_WINDOW_MS = 150_000L;
+    /** Computers sync every few seconds; an iPhone only shows up when it uses the internet. */
     static long onlineWindow(Map<String, Object> device) {
-        return IosDns.isIos(device) ? IosDns.ONLINE_WINDOW_MS : ONLINE_WINDOW_MS;
+        if (IosDns.isIos(device)) return IosDns.ONLINE_WINDOW_MS;
+        return isPc(str(device, "platform")) ? ONLINE_WINDOW_MS : PHONE_ONLINE_WINDOW_MS;
     }
     static final int MAX_BODY_BYTES = 2 * 1024 * 1024;
     static final String SESSION_COOKIE = "cbx_admin";
@@ -1287,7 +1290,8 @@ public class CurboxAdmin {
             // Time left, not a clock time, so a phone with a wrong clock still ends on time.
             long focusLeft = num(device, "focusUntil") - System.currentTimeMillis();
             out.put("focusLeftMs", Math.max(0L, focusLeft));
-            out.put("liveView", Boolean.TRUE.equals(device.get("liveView")));
+            // Watching a student's screen was removed: every device is told to stop.
+            out.put("liveView", false);
             // "Ask admin": installs wait for the admin. Time left of an approved install, like focus.
             // A computer has no separate block for new programs: anything but allow asks.
             out.put("installApproval", isPc(str(device, "platform")) ? !"allow".equals(newAppPolicyOf(device)) : "ask".equals(newAppPolicyOf(device)));
@@ -1550,10 +1554,10 @@ public class CurboxAdmin {
         }
     }
 
-    /** Admin turns live view on or off for one or more devices. */
+    /** Turns live view off for one or more devices. It can no longer be turned on: the feature was removed. */
     static void adminLiveView(HttpExchange ex) throws IOException {
         Map<String, Object> body = readJsonObject(ex);
-        boolean on = Boolean.TRUE.equals(body.get("on"));
+        boolean on = false;
         List<String> ids = cleanList(body.get("deviceIds"), false);
         int updated = 0;
         synchronized (LOCK) {
@@ -3137,14 +3141,14 @@ public class CurboxAdmin {
     static final List<Map<String, Object>> notifications = new ArrayList<>();
     static final Map<String, Object> notifyPrefs = new LinkedHashMap<>();
     static volatile TrayIcon trayIcon;
-    static final long OFFLINE_ALERT_MS = envInt("CURBOX_OFFLINE_ALERT_SEC", 600) * 1000L;
+    static final long OFFLINE_ALERT_MS = envInt("CURBOX_OFFLINE_ALERT_SEC", 1800) * 1000L;
     static final long OFFLINE_DAY_ALERT_MS = 24L * 3600_000L;
     static final long NETWORK_OFF_ALERT_MS = 5L * 60_000L;
     /** Event types, and whether each one also shows a Windows message by default. */
     static final Map<String, Boolean> NOTIFY_TYPES = new LinkedHashMap<>();
     static {
         NOTIFY_TYPES.put("new_device", true);
-        NOTIFY_TYPES.put("offline", false);
+        NOTIFY_TYPES.put("offline", true);
         NOTIFY_TYPES.put("offline_day", true);
         NOTIFY_TYPES.put("network_off", true);
         NOTIFY_TYPES.put("new_app", false);
@@ -3198,6 +3202,28 @@ public class CurboxAdmin {
     }
 
     /**
+     * The school has two branches. Students of the groups IT1 to IT5 (also written IT-1 or
+     * IT 1) study at AI Hub; everyone else belongs to MBSI school. Keep in step with branchOf()
+     * in admin.html.
+     */
+    static final String BRANCH_AI_HUB = "aihub";
+    static final String BRANCH_MBSI = "mbsi";
+
+    static String branchOf(String group) {
+        return group.trim().matches("(?i)IT[\\s_-]*[1-5]") ? BRANCH_AI_HUB : BRANCH_MBSI;
+    }
+
+    static String branchName(String group) {
+        return BRANCH_AI_HUB.equals(branchOf(group)) ? "AI Hub" : "MBSI school";
+    }
+
+    /** Call with LOCK held. The branch of the student a device belongs to. */
+    static String branchOfDevice(Map<String, Object> device) {
+        Map<String, Object> user = findIn(users, "username", str(device, "user"));
+        return branchOf(user == null ? "" : str(user, "group"));
+    }
+
+    /**
      * Call with LOCK held. A device is in a group when the admin put it there, or when its
      * user is a student of the group with the same name (IT-1 holds every IT-1 student's phone).
      */
@@ -3240,8 +3266,11 @@ public class CurboxAdmin {
     }
 
     /**
-     * Runs every minute: devices offline for over 10 minutes and devices that reached
-     * today's limit. Each is told once: offline until the device is back, the limit once a day.
+     * Runs every minute: phones offline for 30 minutes and devices that reached today's limit.
+     * Each is told once: offline until the device is back, the limit once a day. A linked phone
+     * syncs even with its screen off, so 30 minutes offline means it is turned off or not here.
+     * Computers are turned off every evening and iPhones only show up while they use the
+     * internet, so only Android phones give this alert.
      */
     static void checkAlerts() {
         long now = System.currentTimeMillis();
@@ -3250,13 +3279,17 @@ public class CurboxAdmin {
             for (Map<String, Object> device : devices) {
                 if (Boolean.TRUE.equals(device.get("pending"))) continue;
                 long lastSeen = num(device, "lastSeen");
-                if (lastSeen > 0 && now - lastSeen > OFFLINE_ALERT_MS && !Boolean.TRUE.equals(device.get("offlineAlerted"))) {
+                boolean phone = !isPc(str(device, "platform")) && !IosDns.isIos(device);
+                if (phone && lastSeen > 0 && now - lastSeen > OFFLINE_ALERT_MS && !Boolean.TRUE.equals(device.get("offlineAlerted"))) {
                     device.put("offlineAlerted", true);
-                    String who = personName(device);
-                    String grp = groupNamesFor(device);
-                    String msg = (grp.isEmpty() ? who : who + " (" + grp + ")")
-                        + " has been offline for over 10 minutes.";
-                    notifyAdmin("offline", msg, device);
+                    Map<String, Object> user = findIn(users, "username", str(device, "user"));
+                    // The student's name: the one the admin gave the device, else the user's own.
+                    String who = !str(device, "fullName").isEmpty() || user == null || str(user, "fullName").isEmpty()
+                        ? personName(device) : str(user, "fullName");
+                    String group = user == null ? "" : str(user, "group");
+                    String where = group.isEmpty() ? branchName(group) : group + ", " + branchName(group);
+                    notifyAdmin("offline", who + " (" + where + ") did not come: offline for "
+                        + (OFFLINE_ALERT_MS / 60_000L) + " minutes.", device);
                 }
                 if (lastSeen > 0 && now - lastSeen > OFFLINE_DAY_ALERT_MS && !Boolean.TRUE.equals(device.get("offlineDayAlerted"))) {
                     device.put("offlineDayAlerted", true);
@@ -4333,6 +4366,8 @@ public class CurboxAdmin {
         LocalDate to;
         String device = "";
         String user = "";
+        /** "aihub", "mbsi" or "" for both branches. */
+        String branch = "";
     }
 
     static UsageQuery usageQuery(HttpExchange ex) {
@@ -4349,6 +4384,8 @@ public class CurboxAdmin {
         if (out.from.plusDays(91).isBefore(out.to)) out.from = out.to.minusDays(91);
         out.device = q.getOrDefault("device", "");
         out.user = q.getOrDefault("user", "");
+        String branch = q.getOrDefault("branch", "");
+        out.branch = BRANCH_AI_HUB.equals(branch) || BRANCH_MBSI.equals(branch) ? branch : "";
         return out;
     }
 
@@ -4359,6 +4396,7 @@ public class CurboxAdmin {
             for (Map<String, Object> device : devices) {
                 if (!q.device.isEmpty() && !q.device.equals(device.get("id"))) continue;
                 if (!q.user.isEmpty() && !q.user.equals(device.get("user"))) continue;
+                if (!q.branch.isEmpty() && !q.branch.equals(branchOfDevice(device))) continue;
                 Map<String, Object> d = new LinkedHashMap<>();
                 for (String key : new String[]{"id", "name", "user", "platform"}) d.put(key, str(device, key));
                 // Reports show the person's name when the admin gave the device one.
@@ -4635,6 +4673,11 @@ public class CurboxAdmin {
         }
         // Phones linked before accounts existed have no user; they must log in again.
         if (devices.removeIf(d -> str(d, "user").isEmpty())) seeded = true;
+        // Live view was removed; a device left watched by an older version is not any more.
+        for (Map<String, Object> d : devices) {
+            if (d.remove("liveView") != null) seeded = true;
+            d.remove("lastFrameAt");
+        }
         if (releaseCodeHash.isEmpty() && !releaseCodeCleared) {
             releaseCodeHash = hashPassword(DEFAULT_RELEASE_CODE);
             releaseCodeSetAt = System.currentTimeMillis();

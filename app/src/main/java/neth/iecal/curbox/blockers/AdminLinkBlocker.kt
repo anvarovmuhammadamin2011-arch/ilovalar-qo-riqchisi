@@ -10,6 +10,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
@@ -69,9 +70,10 @@ class AdminLinkBlocker : BaseBlocker() {
         const val INTENT_ACTION_REFRESH_ADMIN_LINK = "neth.iecal.curbox.refresh.admin_link"
         private const val TAG = "AdminLink"
         private const val SYNC_INTERVAL_MS = 10_000L
+        // With the screen off the phone still says it is online, just less often (battery).
+        // The server counts a phone online for 150 seconds after a sync, so keep this below that.
+        private const val SYNC_INTERVAL_SCREEN_OFF_MS = 60_000L
         private const val MOVE_RETRY_MS = 60_000L
-        // Shortest gap between two screen-capture questions to the user.
-        private const val CAPTURE_ASK_GAP_MS = 90_000L
         private const val APPS_REPORT_INTERVAL_MS = 5 * 60_000L
         private const val SITE_BLOCK_COOLDOWN_MS = 1500L
         private const val SYNC_TIME_SAVE_MS = 60_000L
@@ -169,9 +171,41 @@ class AdminLinkBlocker : BaseBlocker() {
         rulesJob = scope.launchSafely { rulesLoop() }
     }
 
+    /**
+     * Keeps the CPU awake while the phone is linked. Without it Android sleeps a few minutes
+     * after the screen goes off, the sync loop stops, and the admin sees the phone as offline
+     * although it is on. The blocker's foreground notification keeps this wake lock and the
+     * network working in Doze too. So a linked phone is offline only when it is really off.
+     */
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    @Synchronized
+    private fun keepAwake(linked: Boolean) {
+        try {
+            if (linked && wakeLock == null) {
+                val power = service.getSystemService(PowerManager::class.java) ?: return
+                wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MBSI:adminSync").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            } else if (!linked) {
+                wakeLock?.let { if (it.isHeld) it.release() }
+                wakeLock = null
+            }
+        } catch (e: Exception) {
+            crashLogger.logNonFatalError(e)
+        }
+    }
+
+    private fun syncInterval(): Long {
+        val interactive = runCatching { service.getSystemService(PowerManager::class.java)?.isInteractive }.getOrNull() ?: true
+        return if (interactive) SYNC_INTERVAL_MS else SYNC_INTERVAL_SCREEN_OFF_MS
+    }
+
     private fun applyConfig(newConfig: AdminLinkConfig) {
         val tokenChanged = newConfig.deviceToken != config.deviceToken
         config = newConfig
+        keepAwake(newConfig.isLinked())
         // Essential apps stay usable so a block can never trap the phone.
         blockedApps = newConfig.blockedApps.toSet() - essentialPackages
         blockedSites = newConfig.blockedSites.map(AdminLinkClient::normalizeSite).filter { it.isNotEmpty() }
@@ -309,7 +343,7 @@ class AdminLinkBlocker : BaseBlocker() {
                     crashLogger.logNonFatalError(Exception(t))
                 }
             }
-            withTimeoutOrNull(SYNC_INTERVAL_MS) { syncNow.receive() }
+            withTimeoutOrNull(syncInterval()) { syncNow.receive() }
         }
     }
 
@@ -468,7 +502,7 @@ class AdminLinkBlocker : BaseBlocker() {
                     messagePrefs.edit().putStringSet("ack", left).apply()
                 }
                 handleMessages(current, json.optJSONArray("messages"))
-                applyLiveView(json.optBoolean("liveView", false))
+                stopScreenCapture()
                 if (!ownerChecked) {
                     // Only a device owner can stop uninstalls; on a normal phone this does nothing.
                     ownerChecked = true
@@ -499,26 +533,15 @@ class AdminLinkBlocker : BaseBlocker() {
      * Shows the newest message from the admin on the whole screen, once. Every message in the
      * list is confirmed on the next sync, so the admin sees it was shown.
      */
-    /** Starts/stops live screen capture to match the admin's live-view switch. */
-    private fun applyLiveView(on: Boolean) {
-        neth.iecal.curbox.services.ScreenCaptureService.streaming = on
-        if (neth.iecal.curbox.services.ScreenCaptureService.active) return
-        // No session yet: ask once per phone start (so the admin's Live view later needs no
-        // question), or right away when the admin turns Live view on.
-        val bootedAt = System.currentTimeMillis() - android.os.SystemClock.elapsedRealtime()
-        val askedAt = messagePrefs.getLong("captureAskedBoot", 0L)
-        val askedThisBoot = kotlin.math.abs(askedAt - bootedAt) < 120_000L
-        if (!on && askedThisBoot) return
-        // One question at a time: the sync runs every few seconds, the answer may take longer.
-        val lastAsk = messagePrefs.getLong("captureAskedAt", 0L)
-        if (System.currentTimeMillis() - lastAsk in 0..CAPTURE_ASK_GAP_MS) return
-        messagePrefs.edit()
-            .putLong("captureAskedBoot", bootedAt)
-            .putLong("captureAskedAt", System.currentTimeMillis())
-            .apply()
-        val intent = Intent(service, neth.iecal.curbox.ui.activity.ScreenCaptureConsentActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { service.startActivity(intent) }
+    /**
+     * Watching the student's screen was removed from the admin panel. The phone never asks for
+     * screen sharing any more, and a session left from an older version is stopped.
+     */
+    private fun stopScreenCapture() {
+        neth.iecal.curbox.services.ScreenCaptureService.streaming = false
+        if (neth.iecal.curbox.services.ScreenCaptureService.active) {
+            neth.iecal.curbox.services.ScreenCaptureService.stop(service)
+        }
     }
 
     private fun handleMessages(current: AdminLinkConfig, array: JSONArray?) {
@@ -772,6 +795,7 @@ class AdminLinkBlocker : BaseBlocker() {
         syncNow.close()
         rulesNow.close()
         mainHandler.removeCallbacksAndMessages(null)
+        keepAwake(false)
     }
 
     private fun CoroutineScope.launchSafely(block: suspend () -> Unit): Job = launch {

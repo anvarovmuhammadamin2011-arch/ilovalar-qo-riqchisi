@@ -1254,12 +1254,16 @@ open class WarningActivity : AppCompatActivity() {
         view.btnRemove.isEnabled = false
         lifecycleScope.launch {
             val settings = DataStoreManager(this@WarningActivity).settings.first()
-            // The admin's code: from uninstall protection, or the admin's server, and if the
-            // admin set neither, the device's six digit code (123456 by default). So there is
-            // always a code that lifts protection on an admin-linked device.
-            val stored = settings.antiUninstallConfig2.passwordHash
-                .ifEmpty { settings.adminLinkConfig.releaseVerifier }
-                .ifEmpty { LoginActivity.loginHash(this@WarningActivity) }
+            // A linked phone takes only the admin's six digit code from the server. A password
+            // set on the phone itself, or the phone's default code, never removes MBSI there.
+            // A phone that is not linked keeps its own code (123456 by default).
+            val link = settings.adminLinkConfig
+            val anti = settings.antiUninstallConfig2
+            val stored = if (link.isLinked()) {
+                link.releaseVerifier.ifEmpty { if (anti.adminManaged) anti.passwordHash else "" }
+            } else {
+                anti.passwordHash.ifEmpty { LoginActivity.loginHash(this@WarningActivity) }
+            }
             val ok = stored.isNotEmpty() &&
                 withContext(Dispatchers.Default) { neth.iecal.curbox.utils.AntiUninstallManager.verifyPassword(code, stored) }
             view.btnRemove.isEnabled = true

@@ -157,6 +157,7 @@ class AntiUninstallBlocker : BaseBlocker() {
                 // disabling, never the first-time enable during onboarding.
                 adminCodeRequired = it.adminLinkConfig.isLinked()
                 linkConfig = it.adminLinkConfig
+                if (adminCodeRequired) neth.iecal.curbox.utils.ProtectionLock.noteLinked(service)
             }
         }
     }
@@ -348,12 +349,16 @@ class AntiUninstallBlocker : BaseBlocker() {
     }
 
     /**
-     * True once protection should act: every permission of the Protection screen was granted.
-     * That is remembered (ProtectionLock), so turning one permission off later does not lift it.
-     * Rechecked at most every few seconds until then.
+     * True once protection should act: every permission of the Protection screen was granted, or
+     * a linked phone had its two minutes of setup. That is remembered (ProtectionLock), so turning
+     * one permission off later does not lift it. Rechecked at most every few seconds until then.
      */
     private fun isArmed(): Boolean {
         if (neth.iecal.curbox.utils.ProtectionLock.isLocked(service)) return true
+        if (adminCodeRequired && neth.iecal.curbox.utils.ProtectionLock.setupTimeOver(service)) {
+            neth.iecal.curbox.utils.ProtectionLock.lock(service)
+            return true
+        }
         val now = SystemClock.uptimeMillis()
         if (lastGrantedCheck != 0L && now - lastGrantedCheck < GRANTED_CHECK_INTERVAL_MS) return false
         lastGrantedCheck = now

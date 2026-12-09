@@ -536,6 +536,9 @@ window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", fun
   .ulayout { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 16px; align-items: start; }
   .ulist { display: flex; flex-direction: column; gap: 8px; position: sticky; top: 12px; padding: 14px; }
   .usearch { width: 100%; }
+  .ubranch { display: flex; width: 100%; }
+  .ubranch button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 6px; transition: background .2s, color .2s; }
+  .ubranch .bcount { font-size: 11px; font-weight: 500; opacity: .8; }
   .urows { overflow-y: auto; max-height: calc(100vh - 230px); min-height: 120px; margin: 0 -6px; padding: 0 6px; }
   .ugroup { width: 100%; display: flex; align-items: center; gap: 8px; background: none; color: var(--text); padding: 10px 6px 6px; font-weight: 700; font-size: 13px; border-radius: 8px; justify-content: flex-start; }
   .ugroup svg.ic { width: 14px; height: 14px; color: var(--muted); transform: rotate(-90deg); transition: transform .15s; }
@@ -1293,7 +1296,12 @@ const UZ = {
   "run an older version": "eski versiyada", "newest": "eng yangisi", "All on": "Hammasi", "Release code": "Bo‘shatish kodi",
   "Code is set": "Kod o‘rnatilgan", "No code yet": "Kod hali yo‘q", "New devices": "Yangi qurilmalar", "Need approval": "Tasdiq kerak",
   "Join without approval": "Tasdiqsiz qo‘shiladi", "Apps": "Ilovalar", "Groups & Profiles": "Guruhlar va profillar",
-  "Reports & Analytics": "Hisobot va tahlil", "Audit log": "Audit jurnali", "Help": "Yordam",
+  "Reports & Analytics": "Hisobot va tahlil",
+  "Branch": "Filial", "AI Hub branch": "AI Hub filiali", "MBSI school branch": "MBSI school filiali", "All branches": "Barcha filiallar",
+  "Branches compared": "Filiallar taqqoslanishi", "Phones online now": "Hozir onlayn telefonlar",
+  "AI Hub and MBSI school side by side for this time. AI Hub is the groups IT1 to IT5.": "Shu davr uchun AI Hub va MBSI school yonma yon. AI Hub bu IT1 dan IT5 gacha guruhlar.",
+  "Screen time per student a day": "Bir o‘quvchining kunlik ekran vaqti", "Most used app": "Eng ko‘p ishlatilgan ilova",
+  "Phone offline for 30 minutes: the student did not come": "Telefon 30 daqiqa oflayn: o‘quvchi kelmadi", "Audit log": "Audit jurnali", "Help": "Yordam",
   "Block a popular app everywhere": "Mashhur ilovani hamma joyda bloklash",
   "Blocks the app on every phone and computer, also on devices that install it later. Each device can still be changed on its own Apps tab.": "Ilova har bir telefon va kompyuterda bloklanadi, keyin o‘rnatilsa ham. Har bir qurilmani o‘zining Ilovalar bo‘limida alohida o‘zgartirish mumkin.",
   "Apps by device": "Qurilmalar bo‘yicha ilovalar",
@@ -1430,6 +1438,7 @@ const UZ_PATTERNS = [
   [/^(.+)'s computer was added: (.+)\.$/, "$1ning kompyuteri qo‘shildi: $2."], [/^(.+): the person signed in is a Windows administrator and could remove MBSI\. Give them a standard account\.$/, "$1: kirgan foydalanuvchi Windows administratori, u MBSI ni o‘chirib yuborishi mumkin. Unga oddiy (Standard) hisob bering."],
   [/^(.+): MBSI's start up entry was removed and has been put back\.$/, "$1: MBSI ning avtomatik ishga tushishi o‘chirilgan edi, qayta tiklandi."], [/^(.+)'s phone was added: (.+)\.$/, "$1ning telefoni qo‘shildi: $2."], [/^(.+) is waiting for your approval\.$/, "$1 tasdiqlashingizni kutmoqda."],
   [/^(.+) has been offline for over 10 minutes\.$/, "$1 10 daqiqadan ko‘p oflayn."],
+  [/^(.+) did not come: offline for (\d+) minutes\.$/, "$1 kelmadi: $2 daqiqadan beri oflayn."],
   [/^(.+) tried to remove MBSI\. It was stopped\.$/, "$1 MBSI ni o‘chirishga urindi. U to‘xtatildi."],
   [/^(.+) tried to open MBSI's permissions\. It was stopped\.$/, "$1 MBSI ruxsatlarini ochishga urindi. U to‘xtatildi."], [/^(.+) tried to reset the device to factory settings\. It was stopped\.$/, "$1 qurilmani zavod sozlamalariga qaytarishga (sbros) urindi. U to‘xtatildi."],
   [/^(.+) turned off MBSI's accessibility service: the phone is not protected\.$/, "$1 MBSI ning maxsus imkoniyatlar (accessibility) xizmatini o‘chirdi: telefon himoyasiz qoldi."], [/^(.+) turned off MBSI's uninstall protection \(device admin\)\.$/, "$1 MBSI ning o‘chirishdan himoyasini (qurilma administratori) o‘chirdi."], [/^New app on (.+): (.+)$/, "$1 da yangi ilova: $2"],
@@ -1577,7 +1586,19 @@ function announceNewDevices() {
     if (seenNotes.has(n.id)) continue;
     seenNotes.add(n.id);
     if (n.type === "new_device" && !n.read) toast(tr(n.text), 8000);
+    // A student who did not come: shown here and, when the browser allows it, as a system notification.
+    if (n.type === "offline" && !n.read) {
+      toast(tr(n.text), 10000);
+      if ("Notification" in window && Notification.permission === "granted") {
+        try { new Notification("MBSI", { body: tr(n.text), tag: n.id }); } catch (e) { /* not allowed in this browser */ }
+      }
+    }
   }
+}
+
+/** Asks once for system notifications, so the admin hears of a missing student in another tab too. */
+function askNotifyPermission() {
+  if ("Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(() => {});
 }
 
 /**
@@ -1672,6 +1693,7 @@ $("togglePass").onclick = () => { passVisible = !passVisible; renderPassToggle()
 async function doLogin() {
   $("loginBtn").disabled = true;
   $("loginError").textContent = "";
+  askNotifyPermission();
   const { status, data } = await api("/api/admin/login", { username: $("loginUser").value, password: $("loginPass").value });
   $("loginBtn").disabled = false;
   if (status === 200) {
@@ -1884,9 +1906,9 @@ function mount() {
   const content = $("content");
   content.replaceChildren();
   memo = {};
-  // #/devices/live is the Live screens view of the Devices page, not a device.
-  if (route.page === "devices" && route.id === "live") { devFilter.view = "live"; route.id = null; }
-  else if (route.page === "devices" && !route.id && devFilter.view === "live") devFilter.view = "active";
+  // Watching screens was removed: the old #/devices/live address opens the device list.
+  if (route.page === "devices" && route.id === "live") route.id = null;
+  if (route.page === "devices" && devFilter.view === "live") devFilter.view = "active";
   if (route.page === "devices" && route.id) mountDevice(content);
   else if (PAGE_TABS[route.page]) mountTabbed(content);
   else ({ dashboard: mountDashboard, devices: mountDevices, users: mountUsers, activity: (c) => mountActivity(c, false), audit: (c) => mountActivity(c, true), alerts: mountAlerts, help: mountHelp, reports: mountReports, screentime: mountScreenTime, schedules: mountSchedules, settings: mountSettings })[route.page](content);
@@ -2428,7 +2450,6 @@ function mountDashboard(content) {
     button("New user", "", "users", goTo("#/users")),
     button("Block an app", "", "ban", goTo("#/blocking/apps")),
     button("Block a website", "", "globe", goTo("#/blocking/websites")),
-    button("Live screens", "", "eye", goTo("#/devices/live")),
     button("New schedule", "", "calendar", goTo("#/schedules")),
     button("New group", "", "users", () => { location.hash = "#/groups/groups"; newGroup(); }),
     button("Make a report", "", "chart", goTo("#/reports")),
@@ -2472,7 +2493,7 @@ function mountDashboard(content) {
 
   const rowB = el("div", "dgrid three");
   rowB.append(
-    dcard("Online now", "dashOnline", ["Live screens", "#/devices/live"]),
+    dcard("Online now", "dashOnline", ["Devices", "#/devices"]),
     dcard("Coming up today", "dashUpcoming", ["Schedules", "#/schedules"]),
     dcard("Recent", "dashEvents", ["Activity log", "#/activity"])
   );
@@ -2547,8 +2568,7 @@ function renderKpis() {
   setKpi("kOnline", online.length + " / " + devices.length, tr("Active in the last 5 min:") + " " + recent, online.length ? "good" : "");
 
   const users = new Set(online.map((d) => d.user)).size;
-  const live = devices.filter((d) => d.liveView).length;
-  setKpi("kActive", String(users), tr("On an online device") + (live ? " · " + live + " " + tr("live") : ""));
+  setKpi("kActive", String(users), tr("On an online device"));
 
   const apps = new Set(), sites = new Set();
   for (const d of devices) {
@@ -2665,7 +2685,7 @@ function renderDashAlerts(box) {
 
 function renderOnlineNow(box) {
   if (!box) return;
-  const online = activeDevices().filter((d) => d.online).sort((a, b) => (b.liveView - a.liveView) || a.name.localeCompare(b.name));
+  const online = activeDevices().filter((d) => d.online).sort((a, b) => a.name.localeCompare(b.name));
   box.replaceChildren();
   if (!online.length) { quiet(box, "No device is online right now."); return; }
   for (const d of online.slice(0, 6)) {
@@ -2677,15 +2697,7 @@ function renderOnlineNow(box) {
     main.append(el("div", "cname", d.name),
       el("div", "cmeta", (d.user ? d.user + " · " : "") + (app ? tr("Most used today:") + " " + app.l + " " + fmtDur(app.ms) : tr("No apps used today"))));
     row.appendChild(main);
-    if (d.liveView) row.appendChild(el("span", "livetag", "LIVE"));
-    if (can(d, "liveView")) {
-      row.appendChild(button(d.liveView ? "Open" : "Watch", "ghost small", "eye", async () => {
-        if (!d.liveView) await setLiveView(d, true);
-        location.hash = "#/devices/" + encodeURIComponent(d.id) + "/liveview";
-      }));
-    } else {
-      row.appendChild(button("Open", "ghost small", "devices", goTo("#/devices/" + encodeURIComponent(d.id))));
-    }
+    row.appendChild(button("Open", "ghost small", "devices", goTo("#/devices/" + encodeURIComponent(d.id))));
     box.appendChild(row);
   }
   if (online.length > 6) box.appendChild(button("See all " + online.length + " devices", "link", null, goTo("#/devices")));
@@ -3318,7 +3330,6 @@ function mountHelp(content) {
     ["Limit screen time", "Screen time sets a daily limit per device or for everyone, with warnings before it runs out.", "#/screentime"],
     ["Block at set times", "Schedules block apps at the hours you choose, for example during lessons or at night.", "#/schedules"],
     ["Give the same rules to many devices", "Groups & Profiles: put devices in a group, then give the group a profile with the rules.", "#/groups"],
-    ["See a phone's screen", "Devices → Live screens. The phone asks its user to allow screen sharing first.", "#/devices/live"],
     ["Stop children from removing Curbox", "Settings → set a release code. Without it the app cannot be removed from a phone.", "#/settings"],
     ["Keep a copy of everything", "System health on the Dashboard downloads a backup. Settings restores one.", "#/settings"]
   ];
@@ -3441,7 +3452,7 @@ function mountDevices(content) {
 
   const views = el("div", "seg");
   views.id = "devViews";
-  for (const [value, text] of [["active", "Devices"], ["live", "Live screens"], ["removed", "Removed devices"]]) {
+  for (const [value, text] of [["active", "Devices"], ["removed", "Removed devices"]]) {
     const b = button(text, value === devFilter.view ? "on" : "", null, () => {
       if (value === "live") { location.hash = "#/devices/live"; return; }
       const wasLive = devFilter.view === "live";
@@ -3710,7 +3721,7 @@ async function removeDevices(ids) {
 }
 
 // ---------------------------------------------------------------- device detail
-const DEVICE_TABS = ["overview", "apps", "sites", "protection", "liveview", "activity"];
+const DEVICE_TABS = ["overview", "apps", "sites", "protection", "activity"];
 const appView = { device: null, q: "", blockedOnly: false, sel: new Set() };
 let liveTimer = null;
 
@@ -3760,7 +3771,7 @@ function updateDevice() {
   setTitle(d.name);
   $("devTabs").querySelector('[data-tab="apps"]').textContent = isPc(d) ? "Programs" : "Apps";
   // An iPhone only gets website rules: no apps, protection or screen to show.
-  for (const t of ["apps", "protection", "liveview"]) $("devTabs").querySelector('[data-tab="' + t + '"]').classList.toggle("hidden", isIos(d));
+  for (const t of ["apps", "protection"]) $("devTabs").querySelector('[data-tab="' + t + '"]').classList.toggle("hidden", isIos(d));
   const newApps = $("devNewApps");
   if (newApps) newApps.closest(".card").classList.toggle("hidden", isIos(d));
   if (changed("deviceHead", [d.name, d.model, d.user, d.online, d.appVersion, d.osVersion, d.focusUntil, tick()])) {
@@ -4668,7 +4679,7 @@ async function showUserApps(user, from, to) {
 
 // ---------------------------------------------------------------- dashboard usage
 // ---------------------------------------------------------------- reports
-const rep = { range: "7d", from: daysBack(29), to: daysBack(0), device: "", user: "" };
+const rep = { range: "7d", from: daysBack(29), to: daysBack(0), device: "", user: "", branch: "" };
 let repKey = "";
 
 function repDates() {
@@ -4683,6 +4694,7 @@ function repQuery() {
   let q = "from=" + from + "&to=" + to;
   if (rep.device) q += "&device=" + encodeURIComponent(rep.device);
   if (rep.user) q += "&user=" + encodeURIComponent(rep.user);
+  if (rep.branch) q += "&branch=" + rep.branch;
   return q;
 }
 
@@ -4714,17 +4726,22 @@ function mountReports(content) {
   deviceSel.id = "repDevice";
   const userSel = selectBox([["", "All users"]], rep.user, "User", (v) => { rep.user = v; loadReport(true); });
   userSel.id = "repUser";
+  const branchSel = selectBox([["", "All branches"]].concat(BRANCHES), rep.branch, "Branch", (v) => { rep.branch = v; loadReport(true); });
   const csv = el("a", "btnlink ghost");
   csv.id = "repCsv";
   csv.append(icon("download"), document.createTextNode("Export CSV"));
   const print = button("Print or save as PDF", "ghost", "print", () => window.print());
-  bar.append(seg, custom, deviceSel, userSel, csv, print);
+  bar.append(seg, custom, branchSel, deviceSel, userSel, csv, print);
 
   const printHead = el("div", "printonly");
   printHead.id = "repPrintHead";
 
   const stats = el("div", "stats");
   stats.id = "repStats";
+  const compare = card("Branches compared", "chart", "AI Hub and MBSI school side by side for this time. AI Hub is the groups IT1 to IT5.");
+  const compareBox = el("div");
+  compareBox.id = "repCompare";
+  compare.appendChild(compareBox);
   const chart = card("Daily screen time", "chart", "All chosen devices added together. Hover a bar for the exact time.");
   const chartBox = el("div");
   chartBox.id = "repChart";
@@ -4741,7 +4758,7 @@ function mountReports(content) {
   const appBox = el("div");
   appBox.id = "repApps";
   appsCard.appendChild(appBox);
-  content.append(bar, printHead, stats, usersCard, chart, devicesCard, appsCard);
+  content.append(bar, printHead, stats, compare, usersCard, chart, devicesCard, appsCard);
 }
 
 function updateReports() {
@@ -4752,7 +4769,7 @@ function updateReports() {
     devSel.value = overview.devices.some((d) => d.id === rep.device) ? rep.device : "";
     rep.device = devSel.value;
     const userSel = $("repUser");
-    userSel.replaceChildren(new Option("All users", ""), ...overview.users.map((u) => new Option(u.username, u.username)));
+    userSel.replaceChildren(new Option(tr("All users"), ""), ...overview.users.map((u) => new Option(u.username, u.username)));
     userSel.value = overview.users.some((u) => u.username === rep.user) ? rep.user : "";
     rep.user = userSel.value;
   }
@@ -4770,7 +4787,7 @@ async function loadReport(force) {
 
   const [from, to] = [data.from, data.to];
   const scope = rep.device ? (overview.devices.find((d) => d.id === rep.device) || {}).name
-    : rep.user ? "User " + rep.user : "All devices";
+    : rep.user ? "User " + rep.user : rep.branch ? tr(branchLabel(rep.branch)) : "All devices";
   $("repPrintHead").replaceChildren(
     el("h1", "", "Curbox screen time report"),
     el("p", "muted", scope + " · " + (from === to ? from : from + " to " + to) + " · Printed " + new Date().toLocaleString(LOCALE))
@@ -4810,6 +4827,61 @@ async function loadReport(force) {
 
   $("repApps").replaceChildren(appTable(data.apps, 50));
   $("repUsers").replaceChildren(userDayTable(data));
+  loadBranchCompare(from, to);
+}
+
+/**
+ * AI Hub next to MBSI school for the same days: students, phones online now, screen time and
+ * the most used app. The branch with more screen time per student is marked.
+ */
+async function loadBranchCompare(from, to) {
+  const results = await Promise.all(BRANCHES.map(([id]) => api("/api/admin/usage?from=" + from + "&to=" + to + "&branch=" + id)));
+  const box = $("repCompare");
+  if (!box || results.some((r) => r.status !== 200)) return;
+  const rows = BRANCHES.map(([id, label], i) => {
+    const data = results[i].data;
+    const students = overview.users.filter((u) => branchOf(u.group) === id);
+    const devices = overview.devices.filter((d) => !isPc(d) && userBranch(d.user) === id);
+    const total = data.devices.reduce((n, d) => n + d.totalMs, 0);
+    const days = Math.max(1, data.dailyTotal.filter((v, j) => data.devices.some((d) => d.daily[j] !== null)).length);
+    const withData = new Set(data.devices.filter((d) => d.daysReported > 0).map((d) => d.user)).size;
+    return {
+      label, total,
+      students: students.length,
+      online: devices.filter((d) => d.online).length,
+      devices: devices.length,
+      perStudent: withData ? total / withData / days : 0,
+      top: data.apps[0]
+    };
+  });
+  const [a, b] = rows;
+  const table = el("table", "plain bcompare");
+  const head = el("tr");
+  head.append(el("th", "", ""), el("th", "num", a.label), el("th", "num", b.label));
+  const thead = el("thead");
+  thead.appendChild(head);
+  const body = el("tbody");
+  const line = (label, x, y, more) => {
+    const row = el("tr");
+    const cx = el("td", "num", x), cy = el("td", "num", y);
+    if (more === 1) cx.classList.add("strong");
+    if (more === 2) cy.classList.add("strong");
+    row.append(el("td", "", label), cx, cy);
+    body.appendChild(row);
+  };
+  const bigger = (x, y) => x > y ? 1 : y > x ? 2 : 0;
+  line("Students", String(a.students), String(b.students));
+  line("Phones online now", a.online + " / " + a.devices, b.online + " / " + b.devices);
+  line("Total screen time", fmtDur(a.total), fmtDur(b.total), bigger(a.total, b.total));
+  line("Screen time per student a day", fmtDur(a.perStudent), fmtDur(b.perStudent), bigger(a.perStudent, b.perStudent));
+  line("Most used app", a.top ? a.top.l + " · " + fmtDur(a.top.ms) : "–", b.top ? b.top.l + " · " + fmtDur(b.top.ms) : "–");
+  table.append(thead, body);
+  const wrap = el("div", "tablewrap");
+  wrap.appendChild(table);
+  const most = Math.max(1, a.perStudent, b.perStudent);
+  const bars = el("div", "stack");
+  for (const r of rows) bars.appendChild(meterRow(el("span", "sdot on"), r.label, fmtDur(r.perStudent), r.perStudent / most, null, tr("Screen time per student a day")));
+  box.replaceChildren(wrap, bars);
 }
 
 function userDayTable(data) {
@@ -6288,7 +6360,7 @@ async function editProfile(index) {
 // ---------------------------------------------------------------- notifications (bell)
 const NOTIFY_LABELS = {
   new_device: "New device or approval request",
-  offline: "Device offline for over 10 minutes",
+  offline: "Phone offline for 30 minutes: the student did not come",
   offline_day: "Device offline for over 1 day",
   network_off: "Device's internet was turned off",
   new_app: "New app found",
@@ -6362,6 +6434,7 @@ $("bellBtn").onclick = (e) => {
   e.stopPropagation();
   closeUserMenu();
   closeBell();
+  askNotifyPermission();
   if (location.hash === "#/alerts") { memo.alerts = ""; updateAlerts(); } else location.hash = "#/alerts";
 };
 document.addEventListener("click", (e) => {
@@ -6618,7 +6691,22 @@ async function saveGlobalSites(body) {
 
 // ---------------------------------------------------------------- users
 // Users: a list grouped by class group on the left, everything about the chosen one on the right.
-const userView = { sel: "", sub: "devices", q: "", shut: new Set() };
+// The list shows one branch at a time; the admin picks AI Hub or MBSI school first.
+const userView = { sel: "", sub: "devices", q: "", shut: new Set(), branch: localStorage.getItem("curboxBranch") === "mbsi" ? "mbsi" : "aihub" };
+
+// The school's two branches: the groups IT1 to IT5 (also IT-1, IT 1) study at AI Hub, everyone
+// else at MBSI school. Keep in step with branchOf() in CurboxAdmin.java.
+const BRANCHES = [["aihub", "AI Hub branch"], ["mbsi", "MBSI school branch"]];
+function branchOf(group) { return /^IT[\s_-]*[1-5]$/i.test((group || "").trim()) ? "aihub" : "mbsi"; }
+function branchLabel(id) { return (BRANCHES.find(([v]) => v === id) || BRANCHES[1])[1]; }
+function userBranch(username) {
+  const u = overview.users.find((x) => x.username === username);
+  return branchOf(u && u.group);
+}
+function setUserBranch(branch) {
+  userView.branch = branch;
+  localStorage.setItem("curboxBranch", branch);
+}
 let userUsage = null;
 let userUsageAt = 0;
 let userLog = [];
@@ -6635,7 +6723,12 @@ function groupsOfUsers() {
 
 function mountUsers(content) {
   setTitle("Users");
-  if (route.id) { userView.sel = route.id; userView.scrollTo = true; }
+  if (route.id) {
+    userView.sel = route.id;
+    userView.scrollTo = true;
+    // A link to one user opens the branch that user is in.
+    if (overview.users.some((u) => u.username === route.id)) setUserBranch(userBranch(route.id));
+  }
   const bar = el("div", "toolbar");
   const file = el("input");
   file.type = "file";
@@ -6653,11 +6746,15 @@ function mountUsers(content) {
   search.setAttribute("aria-label", tr("Search users"));
   search.value = userView.q;
   search.oninput = () => { userView.q = search.value; memo.users = ""; updateUsers(); };
+  const branches = el("div", "seg ubranch");
+  branches.id = "userBranches";
+  branches.setAttribute("role", "tablist");
+  branches.setAttribute("aria-label", "Branch");
   const count = el("div", "tiny muted");
   count.id = "userCount";
   const list = el("div", "urows");
   list.id = "userList";
-  side.append(search, count, list);
+  side.append(branches, search, count, list);
   const panel = el("section", "card upanel");
   panel.id = "userPanel";
   wrap.append(side, panel);
@@ -6680,13 +6777,37 @@ async function updateUsers() {
     memo.users = "";
   }
   if (!$("userList")) return;
-  const users = overview.users;
+  const users = overview.users.filter((u) => branchOf(u.group) === userView.branch);
   if (!users.some((u) => u.username === userView.sel)) userView.sel = users.length ? sortUsers(users)[0].username : "";
   const now = Date.now();
-  if (!changed("users", [users, overview.devices.map((d) => [d.id, d.user, d.name, d.platform, d.online, d.appVersion, d.effective && d.effective.schedules, d.freeDays, d.liveView, now - d.lastSeen < 60000]),
-    userUsage && userUsage.dailyTotal, userLog.length ? userLog[0].t : 0, userView.sel, userView.sub, userView.q, [...userView.shut], tick()])) return;
+  if (!changed("users", [overview.users, overview.devices.map((d) => [d.id, d.user, d.name, d.platform, d.online, d.appVersion, d.effective && d.effective.schedules, d.freeDays, now - d.lastSeen < 60000]),
+    userUsage && userUsage.dailyTotal, userLog.length ? userLog[0].t : 0, userView.sel, userView.sub, userView.q, [...userView.shut], userView.branch, tick()])) return;
+  renderBranchPicker();
   renderUserList(users);
   renderUserPanel(users.find((u) => u.username === userView.sel));
+}
+
+/** AI Hub or MBSI school: two buttons with how many users each branch has and how many are online. */
+function renderBranchPicker() {
+  const box = $("userBranches");
+  if (!box) return;
+  box.replaceChildren();
+  for (const [id, label] of BRANCHES) {
+    const members = overview.users.filter((u) => branchOf(u.group) === id);
+    const online = members.filter((u) => overview.devices.some((d) => d.user === u.username && d.online)).length;
+    const b = button("", id === userView.branch ? "on" : "", null, () => {
+      if (userView.branch === id) return;
+      setUserBranch(id);
+      userView.sel = "";
+      history.replaceState(null, "", "#/users");
+      memo.users = "";
+      updateUsers();
+    });
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", String(id === userView.branch));
+    b.append(el("span", "bname", label), el("span", "bcount", members.length + " · " + online + " " + tr("online")));
+    box.appendChild(b);
+  }
 }
 
 function sortUsers(users) {
@@ -6844,7 +6965,6 @@ function userDevicesView(box, u, mine) {
     info.append(el("div", "title", d.name),
       el("div", "tiny", [tr(isPc(d) ? "Computer" : "Phone"), osText(d), d.appVersion ? "Curbox " + d.appVersion : ""].filter(Boolean).join(" · ")));
     row.append(typeIcon(d), info, d.pending ? pill("Waiting for approval", "warn") : statusBadge(d));
-    if (d.liveView) row.appendChild(el("span", "livetag", "LIVE"));
     row.tabIndex = 0;
     const open = goTo("#/devices/" + encodeURIComponent(d.id));
     row.onclick = open;
