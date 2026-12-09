@@ -870,7 +870,7 @@ const UZ = {
   "Linux (Omarchy, Arch, others): tar xzf mbsi-linux.tar.gz, sudo bash mbsi/install.sh, then sudo mbsi --link.": "Linux (Omarchy, Arch va boshqalar): tar xzf mbsi-linux.tar.gz, sudo bash mbsi/install.sh, so‘ng sudo mbsi --link.",
   "Linux package (Omarchy, Arch)": "Linux paketi (Omarchy, Arch)",
   "Students use their own computer accounts without admin rights.": "O‘quvchilar admin huquqisiz o‘z hisoblaridan foydalanadi.",
-  "Newest app:": "Eng yangi ilova:",
+  "Newest app:": "Eng yangi ilova:", "Version": "Versiya",
   "When a device reaches its limit, everything except calls, emergency calls, alarms and settings is blocked until midnight.": "Qurilma limitga yetganda qo‘ng‘iroq, favqulodda chaqiruv, budilnik va sozlamalardan boshqa hamma narsa yarim tungacha bloklanadi.",
   "Limits for everyone": "Hamma uchun limitlar",
   "School days (Mon–Fri)": "O‘qish kunlari (Du–Ju)",
@@ -2153,7 +2153,11 @@ function appQr(address) {
   const info = el("div", "grow");
   const link = el("a", "small", url);
   link.href = url;
-  info.append(el("div", "title wrap", "Phone app by QR code"),
+  // "13-full" is shown as 13: the number students see in the app.
+  const number = (overview.apkVersionName || "").split("-")[0];
+  const title = el("div", "title wrap", "Phone app by QR code");
+  if (/^[0-9.]+$/.test(number)) title.append(" ", pill(tr("Version") + " " + number, "ok", "check"));
+  info.append(title,
     el("div", "small muted", overview.internet
       ? "Scan with the phone camera. The app downloads, then tap it to install."
       : "Scan with the phone camera on the same WiFi. The app downloads, then tap it to install."),
@@ -6592,11 +6596,11 @@ function updateSettingsExtras() {
       body.appendChild(tr);
     }
   }
-  if (changed("pcSettings", [overview.addresses, overview.port, overview.autostart, overview.installed, overview.dataFile, overview.apkAvailable])) {
+  if (changed("pcSettings", [overview.addresses, overview.port, overview.autostart, overview.installed, overview.dataFile, overview.apkAvailable, overview.apkVersionName])) {
     const box = $("pcSettings");
     box.replaceChildren();
     const rows = [["Port", String(overview.port)], ["Addresses", (overview.addresses || []).join(", ") || "No network"], ["Data file", overview.dataFile],
-      ["Phone app", overview.apkAvailable ? tr("Ready to share by QR code") : tr("Missing: put mbsi.apk next to the data file")]];
+      ["Phone app", overview.apkAvailable ? tr("Ready to share by QR code") + ((overview.apkVersionName || "") ? " · " + tr("Version") + " " + overview.apkVersionName.split("-")[0] : "") : tr("Missing: put mbsi.apk next to the data file")]];
     const kv = el("dl", "kv");
     rows.forEach(([k, v]) => kv.append(el("dt", "", k), el("dd", "", v)));
     box.appendChild(kv);

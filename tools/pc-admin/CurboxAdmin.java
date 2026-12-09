@@ -1826,6 +1826,7 @@ public class CurboxAdmin {
             out.put("apkVersion", apk[0]);
             out.put("apkUpdatedAt", Long.parseLong(apk[1]));
             out.put("apkBytes", Long.parseLong(apk[2]));
+            out.put("apkVersionName", apk[3]);
             long nowMs = System.currentTimeMillis();
             List<Object> keys = new ArrayList<>();
             for (Map<String, Object> k : linkKeys) {
@@ -3646,17 +3647,17 @@ public class CurboxAdmin {
         return DATA_DIR.resolve("mbsi.apk");
     }
 
-    static String[] apkCache = {"", "0", "0"};
+    static String[] apkCache = {"", "0", "0", ""};
 
     /**
-     * {short SHA-256, modified time, size} of the served APK, worked out again only when the
-     * file changes. The QR code links with ?v=, so every new APK gets a new QR code and no
-     * phone or browser can hand out an old download from its cache.
+     * {short SHA-256, modified time, size, versionName} of the served APK, worked out again only
+     * when the file changes. The QR code links with ?v=, so every new APK gets a new QR code and
+     * no phone or browser can hand out an old download from its cache.
      */
     static synchronized String[] apkVersion() {
         Path file = apkFile();
         try {
-            if (!Files.exists(file)) return new String[] {"", "0", "0"};
+            if (!Files.exists(file)) return new String[] {"", "0", "0", ""};
             String mtime = String.valueOf(Files.getLastModifiedTime(file).toMillis());
             String size = String.valueOf(Files.size(file));
             if (!mtime.equals(apkCache[1]) || !size.equals(apkCache[2])) {
@@ -3667,12 +3668,100 @@ public class CurboxAdmin {
                 }
                 StringBuilder sb = new StringBuilder();
                 for (byte b : md.digest()) sb.append(String.format("%02x", b));
-                apkCache = new String[] {sb.substring(0, 10), mtime, size};
+                apkCache = new String[] {sb.substring(0, 10), mtime, size, apkVersionName(file)};
             }
             return apkCache.clone();
         } catch (Exception e) {
-            return new String[] {"", "0", "0"};
+            return new String[] {"", "0", "0", ""};
         }
+    }
+
+    /** "13" for an APK built as versionName "13-full": the number the admin and students see. */
+    static String shortVersion(String versionName) {
+        int dash = versionName.indexOf('-');
+        return dash > 0 ? versionName.substring(0, dash) : versionName;
+    }
+
+    /**
+     * The versionName in the APK's compiled AndroidManifest.xml, or "" when it cannot be read.
+     * The manifest is Android's binary XML: a string pool, then elements whose attributes point
+     * into it. Only the first element, <manifest>, is read.
+     */
+    static String apkVersionName(Path apk) {
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(apk.toFile())) {
+            java.util.zip.ZipEntry entry = zip.getEntry("AndroidManifest.xml");
+            if (entry == null || entry.getSize() > 4_000_000) return "";
+            byte[] data;
+            try (InputStream in = zip.getInputStream(entry)) {
+                data = in.readAllBytes();
+            }
+            java.nio.ByteBuffer b = java.nio.ByteBuffer.wrap(data).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            List<String> strings = new ArrayList<>();
+            int[] resIds = new int[0];
+            int pos = b.getShort(2) & 0xFFFF;
+            while (pos + 8 <= data.length) {
+                int type = b.getShort(pos) & 0xFFFF;
+                int headerSize = b.getShort(pos + 2) & 0xFFFF;
+                int size = b.getInt(pos + 4);
+                if (size < 8 || pos + size > data.length) return "";
+                if (type == 0x0001) {
+                    int count = b.getInt(pos + 8);
+                    boolean utf8 = (b.getInt(pos + 16) & 0x100) != 0;
+                    int start = pos + b.getInt(pos + 20);
+                    for (int i = 0; i < count; i++) strings.add(poolString(b, start + b.getInt(pos + headerSize + i * 4), utf8));
+                } else if (type == 0x0180) {
+                    resIds = new int[(size - headerSize) / 4];
+                    for (int i = 0; i < resIds.length; i++) resIds[i] = b.getInt(pos + headerSize + i * 4);
+                } else if (type == 0x0102) {
+                    int attrStart = pos + 16 + (b.getShort(pos + 24) & 0xFFFF);
+                    int attrSize = b.getShort(pos + 26) & 0xFFFF;
+                    int attrCount = b.getShort(pos + 28) & 0xFFFF;
+                    for (int i = 0; i < attrCount; i++) {
+                        int a = attrStart + i * attrSize;
+                        int name = b.getInt(a + 4);
+                        // android:versionName is resource 0x0101021c; the name string is a fallback.
+                        boolean isVersion = (name >= 0 && name < resIds.length && resIds[name] == 0x0101021c)
+                            || (name >= 0 && name < strings.size() && strings.get(name).equals("versionName"));
+                        if (!isVersion) continue;
+                        int raw = b.getInt(a + 8);
+                        int dataType = b.get(a + 15) & 0xFF;
+                        int value = dataType == 0x03 ? b.getInt(a + 16) : raw;
+                        return value >= 0 && value < strings.size() ? limit(strings.get(value).trim(), 40) : "";
+                    }
+                    return "";
+                }
+                pos += size;
+            }
+        } catch (Exception e) {
+            System.out.println("Could not read the APK version: " + e);
+        }
+        return "";
+    }
+
+    static String poolString(java.nio.ByteBuffer b, int at, boolean utf8) {
+        if (utf8) {
+            int p = at;
+            if ((b.get(p) & 0x80) != 0) p++;
+            p++;
+            int len = b.get(p) & 0xFF;
+            p++;
+            if ((len & 0x80) != 0) {
+                len = ((len & 0x7F) << 8) | (b.get(p) & 0xFF);
+                p++;
+            }
+            byte[] bytes = new byte[len];
+            for (int i = 0; i < len; i++) bytes[i] = b.get(p + i);
+            return new String(bytes, StandardCharsets.UTF_8);
+        }
+        int len = b.getShort(at) & 0xFFFF;
+        int p = at + 2;
+        if ((len & 0x8000) != 0) {
+            len = ((len & 0x7FFF) << 16) | (b.getShort(p) & 0xFFFF);
+            p += 2;
+        }
+        char[] chars = new char[len];
+        for (int i = 0; i < len; i++) chars[i] = b.getChar(p + i * 2);
+        return new String(chars);
     }
 
     static List<String> downloadUrls() {
@@ -3689,7 +3778,11 @@ public class CurboxAdmin {
             return;
         }
         ex.getResponseHeaders().set("Content-Type", "application/vnd.android.package-archive");
-        ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"MBSI apk qoriqchi.apk\"");
+        // The version is in the file name, so a phone that still has an older download in its
+        // Downloads folder does not install that one by mistake.
+        String version = shortVersion(apkVersion()[3]).replaceAll("[^A-Za-z0-9.]", "");
+        String name = version.isEmpty() ? "MBSI-qoriqchi.apk" : "MBSI-qoriqchi-v" + version + ".apk";
+        ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"" + name + "\"");
         ex.getResponseHeaders().set("Cache-Control", "no-store");
         securityHeaders(ex);
         ex.sendResponseHeaders(200, Files.size(file));
@@ -3742,7 +3835,8 @@ public class CurboxAdmin {
             + "a.b{display:inline-block;background:#1d4ed8;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:600}"
             + "code{background:#f1f4f8;padding:2px 6px;border-radius:4px}small{color:#5b6673}</style></head><body>"
             + "<h1>MBSI Qo'riqchi: yuklab olish</h1>"
-            + "<section><h2>Telefon (Android)</h2><p><a class=\"b\" href=\"/download/mbsi.apk\">APK ni yuklab olish</a></p>"
+            + "<section><h2>Telefon (Android)</h2><p><a class=\"b\" href=\"/download/mbsi.apk?v=" + apkVersion()[0] + "\">APK ni yuklab olish"
+            + (shortVersion(apkVersion()[3]).matches("[0-9.]+") ? " (" + shortVersion(apkVersion()[3]) + "-versiya)" : "") + "</a></p>"
             + "<small>O'rnatgandan keyin o'quvchi login va parol bilan kiradi.</small></section>"
             + "<section><h2>Windows kompyuter</h2><p><a class=\"b\" href=\"/download/mbsi-pc.exe\">Windows o'rnatuvchisi</a></p>"
             + "<small>Ishga tushiring, «Ha, roziman» ni, Windows so'raganda «Ha» ni bosing. O'rnatilgach, ochilgan oynada foydalanuvchi login va parolini kiriting.</small></section>"
