@@ -1076,7 +1076,7 @@ const UZ = {
   "No report for this time.": "Bu vaqt uchun ma’lumot yo‘q.", "No app usage for this time yet.": "Bu vaqt uchun ilova ma’lumoti hali yo‘q.",
   "App": "Ilova", "Time": "Vaqt", "Share": "Ulush", "No data yet. Phones send usage every 5 minutes after they link.": "Hali ma’lumot yo‘q. Telefonlar ulangandan keyin har 5 daqiqada yuboradi.",
   "No devices yet.": "Hali qurilma yo‘q.", "No app usage today yet.": "Bugun hali ilova ma’lumoti yo‘q.", "30 days": "30 kun", "Custom": "Tanlash",
-  "From": "Dan", "To": "Gacha", "All users": "Barcha foydalanuvchilar", "Export CSV": "CSV yuklab olish", "Print or save as PDF": "Chop etish yoki PDF",
+  "From": "Dan", "To": "Gacha", "All users": "Barcha foydalanuvchilar", "Export CSV": "CSV yuklab olish", "Export Excel": "Excel yuklab olish", "Print or save as PDF": "Chop etish yoki PDF",
   "Daily screen time": "Kunlik ekran vaqti", "All chosen devices added together. Hover a bar for the exact time.": "Tanlangan qurilmalar birga. Aniq vaqt uchun ustun ustiga olib boring.",
   "Total screen time per device for this time.": "Shu davrda har bir qurilmaning jami ekran vaqti.",
   "Time in each app. The same app on two devices is added up.": "Har bir ilovadagi vaqt. Ikki qurilmadagi bir xil ilova qo‘shib hisoblanadi.",
@@ -3335,6 +3335,7 @@ function mountHelp(content) {
     ["Block at set times", "Schedules block apps at the hours you choose, for example during lessons or at night.", "#/schedules"],
     ["Give the same rules to many devices", "Groups & Profiles: put devices in a group, then give the group a profile with the rules.", "#/groups"],
     ["Stop children from removing Curbox", "Settings → set a release code. Without it the app cannot be removed from a phone.", "#/settings"],
+    ["Download a report", "Reports & Analytics → pick the days, then Export Excel. The file opens in Excel and can be sorted or added up.", "#/reports"],
     ["Keep a copy of everything", "System health on the Dashboard downloads a backup. Settings restores one.", "#/settings"]
   ];
   for (const [title, text, hash] of howto) {
@@ -4734,8 +4735,10 @@ function mountReports(content) {
   const csv = el("a", "btnlink ghost");
   csv.id = "repCsv";
   csv.append(icon("download"), document.createTextNode("Export CSV"));
-  const print = button("Print or save as PDF", "ghost", "print", () => window.print());
-  bar.append(seg, custom, branchSel, deviceSel, userSel, csv, print);
+  const excel = el("a", "btnlink ghost");
+  excel.id = "repExcel";
+  excel.append(icon("download"), document.createTextNode("Export Excel"));
+  bar.append(seg, custom, branchSel, deviceSel, userSel, csv, excel);
 
   const printHead = el("div", "printonly");
   printHead.id = "repPrintHead";
@@ -4786,6 +4789,7 @@ async function loadReport(force) {
   repKey = key;
   const q = repQuery();
   $("repCsv").href = "/api/admin/usage.csv?" + q;
+  $("repExcel").href = "/api/admin/usage.xlsx?" + q;
   const { status, data } = await api("/api/admin/usage?" + q);
   if (status !== 200 || !$("repStats") || repQuery() !== q) return;
 

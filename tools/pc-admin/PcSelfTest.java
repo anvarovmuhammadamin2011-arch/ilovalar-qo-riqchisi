@@ -24,6 +24,7 @@ final class PcSelfTest {
         macParts();
         linkFile();
         resetGuard();
+        reportWorkbook();
         for (String problem : IosDns.selfTest()) check(problem, false);
         check("iPhone DNS and profile", IosDns.selfTest().isEmpty());
         System.out.println(passed + " passed, " + failed + " failed");
@@ -232,6 +233,48 @@ final class PcSelfTest {
 
         String winRemove = PcWindows.removalScript("C:\\Program Files\\Curbox for PC\\Curbox for PC.exe", java.nio.file.Paths.get("C:\\ProgramData\\Curbox for PC"), 42);
         check("windows removal turns recovery back on", winRemove.contains("reagentc /enable"));
+    }
+
+    /**
+     * The report workbook is a zip of XML parts. Excel refuses a broken one, so check that every
+     * part is there and that text is escaped.
+     */
+    static void reportWorkbook() {
+        try {
+            Xlsx book = Xlsx.create("Screen time");
+            book.sheet("Summary").title("Curbox report").row("Alisher & <Malika>", 12.5).row("Nobody", null);
+            Xlsx.Sheet users = book.sheet("Users").header("User", "Total (min)").row("Alisher", 12.5);
+            users.freeze(1);
+            check("xlsx keeps a sheet name", users.name.equals("Users"));
+            check("xlsx renames a repeated sheet", book.sheet("Users").name.equals("Users 2"));
+            check("xlsx makes a sheet name legal", book.sheet("A/B:C*D?E").name.equals("A B C D E"));
+
+            Map<String, String> parts = unzip(book.bytes());
+            check("xlsx has content types", parts.containsKey("[Content_Types].xml"));
+            check("xlsx has a workbook and styles", parts.containsKey("xl/workbook.xml") && parts.containsKey("xl/styles.xml"));
+            check("xlsx has one file per sheet", parts.containsKey("xl/worksheets/sheet1.xml")
+                && parts.containsKey("xl/worksheets/sheet2.xml") && parts.containsKey("xl/worksheets/sheet3.xml")
+                && parts.containsKey("xl/worksheets/sheet4.xml"));
+            String summary = parts.get("xl/worksheets/sheet1.xml");
+            check("xlsx escapes text", summary.contains("Alisher &amp; &lt;Malika&gt;"));
+            check("xlsx writes numbers as numbers", summary.contains("<v>12.5</v>"));
+            check("xlsx skips empty cells", !summary.contains("r=\"B3\""));
+            check("xlsx names columns", Xlsx.colName(0).equals("A") && Xlsx.colName(25).equals("Z") && Xlsx.colName(26).equals("AA"));
+            check("xlsx keeps whole numbers whole", Xlsx.number(12.0).equals("12") && Xlsx.number(12.5).equals("12.5"));
+            check("report minutes are minutes", CurboxAdmin.minutesOf(60_000) == 1.0 && CurboxAdmin.minutesOf(3_600_000) == 60.0);
+        } catch (Exception e) {
+            check("report workbook: " + e, false);
+        }
+    }
+
+    static Map<String, String> unzip(byte[] bytes) throws Exception {
+        Map<String, String> parts = new LinkedHashMap<>();
+        try (java.util.zip.ZipInputStream zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(bytes))) {
+            for (java.util.zip.ZipEntry entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                parts.put(entry.getName(), new String(zip.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            }
+        }
+        return parts;
     }
 
     static Map<String, Object> schedule(List<Integer> days, String start, String end) {

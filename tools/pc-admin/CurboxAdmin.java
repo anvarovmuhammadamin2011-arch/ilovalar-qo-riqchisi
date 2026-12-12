@@ -737,6 +737,9 @@ public class CurboxAdmin {
                     case "/api/admin/usage.csv":
                         if (requireAdmin(ex)) adminUsageCsv(ex);
                         return;
+                    case "/api/admin/usage.xlsx":
+                        if (requireAdmin(ex)) adminUsageXlsx(ex);
+                        return;
                     default:
                         sendJson(ex, 404, error("not_found"));
                         return;
@@ -4513,13 +4516,19 @@ public class CurboxAdmin {
     }
 
     /**
-     * GET /api/admin/usage?from=&to=&device=&user=. Per device: daily totals and its apps;
-     * across devices: daily totals and apps. Days without a report are 0 and listed in
-     * "missing" so the page can tell no data from no use.
+     * GET /api/admin/usage?from=&to=&device=&user=. The numbers behind the reports page and
+     * both exports.
+     */
+    static void adminUsage(HttpExchange ex) throws IOException {
+        sendJson(ex, 200, usageReport(usageQuery(ex)));
+    }
+
+    /**
+     * Per device: daily totals and its apps; across devices: daily totals and apps. Days without
+     * a report are 0 and listed in "missing" so the page can tell no data from no use.
      */
     @SuppressWarnings("unchecked")
-    static void adminUsage(HttpExchange ex) throws IOException {
-        UsageQuery q = usageQuery(ex);
+    static Map<String, Object> usageReport(UsageQuery q) {
         List<String> dates = new ArrayList<>();
         for (LocalDate d = q.from; !d.isAfter(q.to); d = d.plusDays(1)) dates.add(d.toString());
 
@@ -4590,7 +4599,7 @@ public class CurboxAdmin {
         out.put("dailyTotal", totals);
         out.put("devices", deviceOut);
         out.put("apps", appsOut);
-        sendJson(ex, 200, out);
+        return out;
     }
 
     static boolean usageHasAnyData(String deviceId) {
@@ -4642,6 +4651,219 @@ public class CurboxAdmin {
         try (OutputStream os = ex.getResponseBody()) {
             os.write(bytes);
         }
+    }
+
+    /**
+     * GET /api/admin/usage.xlsx: the same filter and numbers as /api/admin/usage, as one
+     * workbook. The admin can sort it, add it up or chart it, which a printed page cannot.
+     */
+    static void adminUsageXlsx(HttpExchange ex) throws IOException {
+        UsageQuery q = usageQuery(ex);
+        byte[] bytes = usageWorkbook(q, usageReport(q));
+        ex.getResponseHeaders().set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"curbox-report-" + q.from + "-to-" + q.to + ".xlsx\"");
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        securityHeaders(ex);
+        ex.sendResponseHeaders(200, bytes.length);
+        try (OutputStream os = ex.getResponseBody()) {
+            os.write(bytes);
+        }
+    }
+
+    /** The report workbook: summary, users, devices, apps, and one row per device, day and app. */
+    @SuppressWarnings("unchecked")
+    static byte[] usageWorkbook(UsageQuery q, Map<String, Object> report) throws IOException {
+        List<String> dates = (List<String>) report.get("dates");
+        List<Long> dailyTotal = (List<Long>) report.get("dailyTotal");
+        List<Map<String, Object>> devices = (List<Map<String, Object>>) (List<?>) report.get("devices");
+        List<Map<String, Object>> apps = (List<Map<String, Object>>) (List<?>) report.get("apps");
+
+        Xlsx book = Xlsx.create("Curbox screen time report");
+        summarySheet(book, q, dates, dailyTotal, devices);
+        usersSheet(book, dates, devices);
+        devicesSheet(book, devices);
+        appsSheet(book, apps);
+        detailSheet(book, q, dates);
+        return book.bytes();
+    }
+
+    static void summarySheet(Xlsx book, UsageQuery q, List<String> dates, List<Long> dailyTotal,
+                             List<Map<String, Object>> devices) {
+        long total = 0;
+        int withData = 0;
+        for (Map<String, Object> d : devices) {
+            total += num(d, "totalMs");
+            if (num(d, "daysReported") > 0) withData++;
+        }
+        int reportedDays = 0;
+        for (int i = 0; i < dates.size(); i++) {
+            for (Map<String, Object> d : devices) {
+                List<?> daily = (List<?>) d.get("daily");
+                if (i < daily.size() && daily.get(i) != null) {
+                    reportedDays++;
+                    break;
+                }
+            }
+        }
+        Xlsx.Sheet sheet = book.sheet("Summary");
+        sheet.title("Curbox screen time report");
+        sheet.row("Period", q.from + " to " + q.to);
+        sheet.row("Filter", scopeText(q, devices));
+        sheet.row("Made", java.time.LocalDateTime.now().withSecond(0).withNano(0).toString().replace('T', ' '));
+        sheet.blank();
+        sheet.header("Total screen time (min)", "Daily average (min)", "Devices with data");
+        sheet.row(minutesOf(total),
+            reportedDays == 0 ? "No data" : minutesOf((double) total / reportedDays),
+            withData + " of " + devices.size());
+        sheet.blank();
+        sheet.header("Date", "Screen time (min)");
+        for (int i = 0; i < dates.size(); i++) sheet.row(dates.get(i), minutesOf(dailyTotal.get(i)));
+    }
+
+    /** One row per user: screen time on each day, all their devices added up. */
+    static void usersSheet(Xlsx book, List<String> dates, List<Map<String, Object>> devices) {
+        Map<String, UserDay> byUser = new LinkedHashMap<>();
+        for (Map<String, Object> d : devices) {
+            String user = str(d, "user");
+            UserDay row = byUser.get(user);
+            if (row == null) {
+                row = new UserDay(user, dates.size());
+                byUser.put(user, row);
+            }
+            row.devices++;
+            row.total += num(d, "totalMs");
+            List<?> daily = (List<?>) d.get("daily");
+            for (int i = 0; i < daily.size() && i < row.daily.length; i++) {
+                Object ms = daily.get(i);
+                if (ms instanceof Number) {
+                    row.daily[i] = (row.daily[i] == null ? 0 : row.daily[i]) + ((Number) ms).longValue();
+                }
+            }
+        }
+        List<UserDay> rows = new ArrayList<>(byUser.values());
+        rows.sort((a, b) -> Long.compare(b.total, a.total));
+
+        Xlsx.Sheet sheet = book.sheet("Users");
+        List<Object> head = new ArrayList<>();
+        head.add("User");
+        head.add("Devices");
+        head.addAll(dates);
+        head.add("Total (min)");
+        sheet.header(head.toArray());
+        for (UserDay row : rows) {
+            List<Object> cells = new ArrayList<>();
+            cells.add(userText(row.user));
+            cells.add(row.devices);
+            for (Long ms : row.daily) cells.add(ms == null ? null : minutesOf(ms));
+            cells.add(minutesOf(row.total));
+            sheet.row(cells.toArray());
+        }
+        sheet.freeze(1);
+    }
+
+    /** A user's numbers while the users sheet is built. */
+    static final class UserDay {
+        final String user;
+        /** Screen time per day in millis, or null when none of the user's devices reported. */
+        final Long[] daily;
+        long total;
+        int devices;
+
+        UserDay(String user, int days) {
+            this.user = user;
+            this.daily = new Long[days];
+        }
+    }
+
+    static void devicesSheet(Xlsx book, List<Map<String, Object>> devices) {
+        Xlsx.Sheet sheet = book.sheet("Devices");
+        sheet.header("Device", "User", "Type", "Total (min)", "Days reported");
+        List<Map<String, Object>> sorted = new ArrayList<>(devices);
+        sorted.sort((a, b) -> Long.compare(num(b, "totalMs"), num(a, "totalMs")));
+        for (Map<String, Object> d : sorted) {
+            sheet.row(str(d, "name"), userText(str(d, "user")), typeText(str(d, "platform")),
+                minutesOf(num(d, "totalMs")), num(d, "daysReported"));
+        }
+        sheet.freeze(1);
+    }
+
+    static void appsSheet(Xlsx book, List<Map<String, Object>> apps) {
+        long total = 0;
+        for (Map<String, Object> a : apps) total += num(a, "ms");
+        Xlsx.Sheet sheet = book.sheet("Apps");
+        sheet.header("App", "App key", "Type", "Devices", "Minutes", "Share (%)");
+        for (Map<String, Object> a : apps) {
+            long ms = num(a, "ms");
+            sheet.row(str(a, "l"), str(a, "p"), typeText(str(a, "platform")), num(a, "devices"), minutesOf(ms),
+                total == 0 ? 0.0 : Math.round(ms * 1000.0 / total) / 10.0);
+        }
+        sheet.freeze(1);
+    }
+
+    /** Every device, day and app, the same rows the CSV holds. */
+    @SuppressWarnings("unchecked")
+    static void detailSheet(Xlsx book, UsageQuery q, List<String> dates) {
+        Xlsx.Sheet sheet = book.sheet("Detail");
+        sheet.header("Date", "Device", "User", "Type", "App", "App key", "Minutes");
+        sheet.freeze(1);
+        for (Map<String, Object> device : reportDevices(q)) {
+            String id = str(device, "id");
+            String name = str(device, "name");
+            String user = userText(str(device, "user"));
+            String platform = str(device, "platform");
+            String type = typeText(platform);
+            Map<String, String> labels = (Map<String, String>) device.get("labels");
+            for (String date : dates) {
+                Map<String, Object> day = usageDay(id, date);
+                if (day == null) continue;
+                sheet.row(date, name, user, type, "Total screen time", null, minutesOf(num(day, "totalMs")));
+                if (day.get("apps") instanceof Map) {
+                    for (Map.Entry<?, ?> e : ((Map<?, ?>) day.get("apps")).entrySet()) {
+                        if (!(e.getValue() instanceof Number)) continue;
+                        String key = String.valueOf(e.getKey());
+                        sheet.row(date, name, user, type, labelFor(platform, key, labels), key,
+                            minutesOf(((Number) e.getValue()).longValue()));
+                    }
+                }
+            }
+        }
+    }
+
+    /** Minutes with one decimal, as a number Excel can add up. */
+    static double minutesOf(long ms) {
+        return minutesOf((double) ms);
+    }
+
+    static double minutesOf(double ms) {
+        // A minute is 60000 ms, so a tenth of a minute is 6000 ms.
+        return Math.round(ms / 6000.0) / 10.0;
+    }
+
+    /** The report's filter in words, for the summary sheet. */
+    static String scopeText(UsageQuery q, List<Map<String, Object>> devices) {
+        if (!q.device.isEmpty()) {
+            for (Map<String, Object> d : devices) {
+                if (q.device.equals(str(d, "id"))) return str(d, "name");
+            }
+            return "One device";
+        }
+        if (!q.user.isEmpty()) return "User " + q.user;
+        if (BRANCH_AI_HUB.equals(q.branch)) return "AI Hub branch";
+        if (BRANCH_MBSI.equals(q.branch)) return "MBSI school branch";
+        return "All devices";
+    }
+
+    static String userText(String user) {
+        return user == null || user.isEmpty() ? "No user" : user;
+    }
+
+    /** "windows" becomes the same words the devices page uses. */
+    static String typeText(String platform) {
+        if ("windows".equals(platform)) return "Windows computer";
+        if ("linux".equals(platform)) return "Linux computer";
+        if ("mac".equals(platform)) return "Mac computer";
+        if (IosDns.PLATFORM.equals(platform)) return "iPhone or iPad";
+        return "Android phone";
     }
 
     static String minutes(long ms) {

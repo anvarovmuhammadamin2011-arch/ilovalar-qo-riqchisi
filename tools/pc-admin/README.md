@@ -258,7 +258,10 @@ removed in the panel keeps resolving names, unfiltered, until its profile is del
   data file. Device totals and app totals are stored apart and never added together.
 - `GET /api/admin/usage?from=&to=&device=&user=` (at most 92 days) feeds the
   dashboard and the Reports page; `GET /api/admin/usage.csv` with the same filters
-  downloads a UTF-8 CSV for Excel. Reports print with their own print layout.
+  downloads a UTF-8 CSV for Excel, and `GET /api/admin/usage.xlsx` downloads the
+  same report as an Excel workbook (summary, users, devices, apps, and one row per
+  device, day and app). A report needs no printing: the workbook keeps the numbers
+  as numbers, so they can be sorted, added up and charted.
 
 ## Daily limits and schedules
 
