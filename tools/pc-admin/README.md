@@ -340,6 +340,20 @@ removed in the panel keeps resolving names, unfiltered, until its profile is del
 - admin.html and user.html speak English and Uzbek: an inline dictionary follows
   the browser language, and a button switches it.
 
+## Admin agent (AI)
+
+The panel's **AI agent** button opens the agent page (`/agent`) in its own window. Write a
+command in Uzbek, English or Russian ("most used apps today", "block Telegram on this phone",
+"offline devices") and the agent runs it: reports read the same usage data, blocking uses the
+same rules and activity log as the panel buttons.
+
+With `OPENROUTER_API_KEY` set in the server environment (never in this repo) the agent talks
+to OpenRouter and chooses its tools itself: model `OPENROUTER_MODEL` (default
+`meta/muse-ember-1.1:free`), address `OPENROUTER_BASE_URL` (default
+`https://openrouter.ai/api/v1`). On Render: dashboard, service mbsi-server, Environment, add
+`OPENROUTER_API_KEY`, then redeploy. Without a key the built in phrase agent answers the
+common commands on its own.
+
 ## Rules, activity log and release code
 
 - Website rules are checked on the server: lowercase, no scheme, no `www.`, and

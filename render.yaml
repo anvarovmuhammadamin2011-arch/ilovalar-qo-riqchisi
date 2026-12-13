@@ -20,6 +20,7 @@ services:
         - tools/pc-admin/Dockerfile
         - tools/pc-admin/*.java
         - tools/pc-admin/admin.html
+        - tools/pc-admin/agent.html
         - tools/pc-admin/user.html
         - tools/pc-admin/logo.png
         - tools/pc-admin/favicon.ico

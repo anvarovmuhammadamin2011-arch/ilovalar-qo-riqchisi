@@ -316,6 +316,17 @@ final class PcSelfTest {
         check("agent durations", CurboxAdmin.agentFmtMs(90 * 60000, true).equals("1 soat 30 daqiqa")
             && CurboxAdmin.agentFmtMs(5 * 60000, false).equals("5 min")
             && CurboxAdmin.agentFmtMs(3600000, false).equals("1 h"));
+
+        String schemas = CurboxAdmin.Json.write(CurboxAdmin.agentToolSchemas());
+        check("agent tools cover reports and blocking", schemas.contains("\"top_apps\"") && schemas.contains("\"top_devices\"")
+            && schemas.contains("\"block_app\"") && schemas.contains("\"unblock_site\""));
+        Map<String, Object> hello = new LinkedHashMap<>();
+        hello.put("role", "user");
+        hello.put("content", "salom");
+        String request = CurboxAdmin.Json.write(CurboxAdmin.agentChatRequest(List.of(hello)));
+        check("agent chat request carries model and tools", request.contains(CurboxAdmin.OPENROUTER_MODEL)
+            && request.contains("\"tool_choice\":\"auto\"") && request.contains("salom"));
+        check("agent model is set", !CurboxAdmin.OPENROUTER_MODEL.isEmpty());
     }
 
     static Map<String, Object> schedule(List<Integer> days, String start, String end) {

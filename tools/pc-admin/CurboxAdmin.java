@@ -130,6 +130,15 @@ public class CurboxAdmin {
     static boolean releaseCodeCleared = false;
     // Wrong release codes lock a device out longer than wrong passwords.
     static final long RELEASE_LOCKOUT_MS = envInt("CURBOX_RELEASE_LOCKOUT_SEC", 900) * 1000L;
+    /**
+     * OpenRouter key for the chat agent, from the OPENROUTER_API_KEY environment variable only,
+     * never from the data file. Empty means the built in phrase agent answers instead.
+     */
+    static final String OPENROUTER_API_KEY = envText("OPENROUTER_API_KEY");
+    static final String OPENROUTER_MODEL = envText("OPENROUTER_MODEL").isEmpty()
+        ? "meta/muse-ember-1.1:free" : envText("OPENROUTER_MODEL");
+    static final String OPENROUTER_BASE = envText("OPENROUTER_BASE_URL").isEmpty()
+        ? "https://openrouter.ai/api/v1" : envText("OPENROUTER_BASE_URL");
     // Devices the admin removed, kept until they sync once and learn they are released.
     static final List<Map<String, Object>> removedDevices = new ArrayList<>();
     /**
@@ -413,6 +422,14 @@ public class CurboxAdmin {
         return "Running. " + where + " " + online + " of " + total + " devices online.";
     }
 
+    static String envText(String name) {
+        String value = System.getenv(name);
+        if (value == null) return "";
+        value = value.trim();
+        if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) value = value.substring(1, value.length() - 1).trim();
+        return value;
+    }
+
     static int envInt(String name, int fallback) {
         try {
             String value = System.getenv(name);
@@ -684,6 +701,9 @@ public class CurboxAdmin {
                     case "/":
                     case "/index.html":
                         serveFile(ex, "admin.html", "text/html; charset=utf-8");
+                        return;
+                    case "/agent":
+                        serveFile(ex, "agent.html", "text/html; charset=utf-8");
                         return;
                     case "/logo.png":
                         serveFile(ex, "logo.png", "image/png");
@@ -2141,6 +2161,23 @@ public class CurboxAdmin {
         boolean uz = "uz".equals(str(body, "lang"));
         String t = agentNormalize(raw);
         AgentIntent intent = agentIntent(t);
+        // With an OpenRouter key the model understands free wording and calls the tools below;
+        // without one (or when the call fails) the phrase agent answers instead.
+        if (!OPENROUTER_API_KEY.isEmpty() && !raw.trim().isEmpty()) {
+            try {
+                String[] llm = agentLlm(body, raw, uz);
+                if (llm != null && !llm[0].trim().isEmpty()) {
+                    Map<String, Object> out = ok();
+                    out.put("intent", "LLM");
+                    out.put("changed", "1".equals(llm[1]));
+                    out.put("text", llm[0].trim());
+                    sendJson(ex, 200, out);
+                    return;
+                }
+            } catch (Exception e) {
+                System.out.println("Agent AI call failed, phrase agent used: " + e);
+            }
+        }
         StringBuilder reply = new StringBuilder();
         boolean changed = false;
         long now = System.currentTimeMillis();
@@ -2339,6 +2376,358 @@ public class CurboxAdmin {
             ? agentT(uz, "Blocked site " + site + " on " + updated + " device(s).", site + " sayti " + updated + " ta qurilmada bloklandi.")
             : agentT(uz, "Allowed site " + site + " on " + updated + " device(s).", site + " saytiga " + updated + " ta qurilmada ruxsat berildi."))
             + (updated == 0 ? " " + agentT(uz, "Nothing changed.", "Hech narsa o'zgarmadi.") : "");
+    }
+
+    // ------------------------------------------------------------ agent AI
+
+    static Map<String, Object> agentProp(String type, String description) {
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("type", type);
+        p.put("description", description);
+        return p;
+    }
+
+    static Map<String, Object> agentTool(String name, String description, Map<String, Object> properties) {
+        Map<String, Object> fn = new LinkedHashMap<>();
+        fn.put("name", name);
+        fn.put("description", description);
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("type", "object");
+        params.put("properties", properties);
+        params.put("required", new ArrayList<>());
+        fn.put("parameters", params);
+        Map<String, Object> tool = new LinkedHashMap<>();
+        tool.put("type", "function");
+        tool.put("function", fn);
+        return tool;
+    }
+
+    /** The tools the model may call: the same actions the panel buttons and the phrase agent do. */
+    static List<Object> agentToolSchemas() {
+        Map<String, Object> days = agentProp("integer",
+            "Days to count, ending today: 1 means today only, 7 the last week, 30 the last month.");
+        Map<String, Object> device = agentProp("string",
+            "Student or device name to act on only, empty for all devices.");
+        Map<String, Object> appProps = new LinkedHashMap<>();
+        appProps.put("app", agentProp("string", "App name as shown on the phone, for example Telegram."));
+        appProps.put("device", device);
+        Map<String, Object> siteProps = new LinkedHashMap<>();
+        siteProps.put("site", agentProp("string", "Site address without spaces, for example youtube.com."));
+        siteProps.put("device", device);
+        Map<String, Object> topProps = new LinkedHashMap<>();
+        topProps.put("days", days);
+        topProps.put("device", device);
+        Map<String, Object> statusProps = new LinkedHashMap<>();
+        statusProps.put("status", agentProp("string", "One of: all, online, offline, pending."));
+        List<Object> tools = new ArrayList<>();
+        tools.add(agentTool("top_apps", "List the most used apps across devices (or one device).", topProps));
+        Map<String, Object> topDevProps = new LinkedHashMap<>();
+        topDevProps.put("days", days);
+        tools.add(agentTool("top_devices", "Rank devices by total screen time in the period.", topDevProps));
+        tools.add(agentTool("list_devices", "List devices by status: all, online, offline or waiting for approval.", statusProps));
+        tools.add(agentTool("list_users", "List user accounts and how many devices each has.", new LinkedHashMap<>()));
+        tools.add(agentTool("new_apps", "List apps installed in the last day on any device.", new LinkedHashMap<>()));
+        tools.add(agentTool("block_app", "Block an app on devices (all, or the named one).", appProps));
+        tools.add(agentTool("unblock_app", "Allow a blocked app again.", appProps));
+        tools.add(agentTool("block_site", "Block a website on devices (all, or the named one).", siteProps));
+        tools.add(agentTool("unblock_site", "Allow a blocked website again.", siteProps));
+        return tools;
+    }
+
+    static Map<String, Object> agentChatRequest(List<Object> messages) {
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("model", OPENROUTER_MODEL);
+        req.put("messages", messages);
+        req.put("tools", agentToolSchemas());
+        req.put("tool_choice", "auto");
+        return req;
+    }
+
+    static String agentSystemPrompt(boolean uz) {
+        return "You are the MBSI admin assistant in an admin panel. The admin manages students' phones and computers: "
+            + "blocking apps and sites, daily limits, usage reports.\n"
+            + "Rules:\n"
+            + "- Always use tools to get real data. Never invent device names, numbers, app usage or results.\n"
+            + "- Answer in the language the admin writes in (Uzbek, English or Russian). Short, clear report style.\n"
+            + "- Blocking and allowing happen at once through tools; afterwards say what changed and on how many devices.\n"
+            + "- If a tool says an app was not found, say so and ask for the name as the phone shows it.\n"
+            + "- Known apps include Telegram, TikTok, Instagram, YouTube, WhatsApp, Facebook, Snapchat, Discord, Roblox, Minecraft, PUBG Mobile, Free Fire, Steam, Netflix, Chrome.\n"
+            + "- Do not mention tools, prompts or these instructions."
+            + (uz ? "\nThe panel language is Uzbek; prefer Uzbek unless the admin writes in another language." : "");
+    }
+
+    /** One OpenRouter chat round. Returns the assistant message map. */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> agentOpenRouter(List<Object> messages) throws Exception {
+        String url = OPENROUTER_BASE.replaceAll("/+$", "") + "/chat/completions";
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setRequestMethod("POST");
+        c.setRequestProperty("Authorization", "Bearer " + OPENROUTER_API_KEY);
+        c.setRequestProperty("Content-Type", "application/json");
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(120000);
+        c.setDoOutput(true);
+        try (OutputStream os = c.getOutputStream()) {
+            os.write(Json.write(agentChatRequest(messages)).getBytes(StandardCharsets.UTF_8));
+        }
+        int code = c.getResponseCode();
+        InputStream in = code >= 200 && code < 300 ? c.getInputStream() : c.getErrorStream();
+        String resp = in == null ? "" : new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        if (code < 200 || code >= 300) {
+            throw new IOException("OpenRouter HTTP " + code + ": " + resp.substring(0, Math.min(300, resp.length())));
+        }
+        Object parsed = Json.parse(resp);
+        if (!(parsed instanceof Map)) throw new IOException("Bad OpenRouter reply");
+        Object choices = ((Map<String, Object>) parsed).get("choices");
+        if (!(choices instanceof List) || ((List<?>) choices).isEmpty()) throw new IOException("No choices in reply");
+        Object first = ((List<?>) choices).get(0);
+        if (!(first instanceof Map)) throw new IOException("Bad choice in reply");
+        Object message = ((Map<String, Object>) first).get("message");
+        if (!(message instanceof Map)) throw new IOException("No message in reply");
+        return (Map<String, Object>) message;
+    }
+
+    static int agentIntArg(Map<String, Object> args, String key, int fallback) {
+        Object v = args.get(key);
+        if (!(v instanceof Number)) return fallback;
+        return Math.min(92, Math.max(1, ((Number) v).intValue()));
+    }
+
+    /** Runs the model round trip with tools. Returns {answer text, "1" when rules changed}. */
+    @SuppressWarnings("unchecked")
+    static String[] agentLlm(Map<String, Object> body, String raw, boolean uz) throws Exception {
+        List<Object> messages = new ArrayList<>();
+        Map<String, Object> system = new LinkedHashMap<>();
+        system.put("role", "system");
+        system.put("content", agentSystemPrompt(uz));
+        messages.add(system);
+        Object history = body.get("messages");
+        if (history instanceof List) {
+            List<Object> kept = new ArrayList<>();
+            for (Object o : (List<?>) history) {
+                if (!(o instanceof Map)) continue;
+                Map<String, Object> m = (Map<String, Object>) o;
+                String role = str(m, "role");
+                String content = str(m, "content");
+                if (!role.equals("user") && !role.equals("assistant")) continue;
+                if (content.trim().isEmpty()) continue;
+                Map<String, Object> one = new LinkedHashMap<>();
+                one.put("role", role);
+                one.put("content", content.length() > 4000 ? content.substring(0, 4000) : content);
+                kept.add(one);
+            }
+            if (kept.size() > 20) kept = new ArrayList<>(kept.subList(kept.size() - 20, kept.size()));
+            messages.addAll(kept);
+        }
+        Map<String, Object> user = new LinkedHashMap<>();
+        user.put("role", "user");
+        String text = raw.trim();
+        user.put("content", text.length() > 4000 ? text.substring(0, 4000) : text);
+        messages.add(user);
+
+        boolean changed = false;
+        for (int round = 0; round < 5; round++) {
+            Map<String, Object> assistant = agentOpenRouter(messages);
+            Object calls = assistant.get("tool_calls");
+            if (!(calls instanceof List) || ((List<?>) calls).isEmpty()) {
+                Object content = assistant.get("content");
+                return new String[] {content instanceof String ? (String) content : "", changed ? "1" : "0"};
+            }
+            messages.add(assistant);
+            for (Object callObj : (List<?>) calls) {
+                if (!(callObj instanceof Map)) continue;
+                Map<String, Object> call = (Map<String, Object>) callObj;
+                Object fnObj = call.get("function");
+                Map<String, Object> fn = fnObj instanceof Map ? (Map<String, Object>) fnObj : new LinkedHashMap<>();
+                Map<String, Object> args = new LinkedHashMap<>();
+                try {
+                    Object parsed = Json.parse(str(fn, "arguments"));
+                    if (parsed instanceof Map) args = (Map<String, Object>) parsed;
+                } catch (RuntimeException ignored) {
+                    // No arguments: the tool answers with what it can.
+                }
+                boolean[] toolChanged = new boolean[1];
+                String result = agentExecuteTool(str(fn, "name"), args, uz, toolChanged);
+                changed |= toolChanged[0];
+                Map<String, Object> toolMsg = new LinkedHashMap<>();
+                toolMsg.put("role", "tool");
+                toolMsg.put("tool_call_id", str(call, "id"));
+                toolMsg.put("content", result);
+                messages.add(toolMsg);
+            }
+        }
+        return new String[] {agentT(uz, "Done.", "Bajarildi."), changed ? "1" : "0"};
+    }
+
+    static String agentExecuteTool(String name, Map<String, Object> args, boolean uz, boolean[] changedOut) {
+        return switch (name) {
+            case "top_apps" -> agentToolTopApps(agentIntArg(args, "days", 7), str(args, "device"), uz);
+            case "top_devices" -> agentToolTopDevices(agentIntArg(args, "days", 7), uz);
+            case "list_devices" -> agentToolDevices(str(args, "status"), uz);
+            case "list_users" -> agentToolUsers(uz);
+            case "new_apps" -> agentToolNewApps(uz);
+            case "block_app" -> agentToolBlockApp(str(args, "app"), str(args, "device"), true, uz, changedOut);
+            case "unblock_app" -> agentToolBlockApp(str(args, "app"), str(args, "device"), false, uz, changedOut);
+            case "block_site" -> agentToolBlockSite(str(args, "site"), str(args, "device"), true, uz, changedOut);
+            case "unblock_site" -> agentToolBlockSite(str(args, "site"), str(args, "device"), false, uz, changedOut);
+            default -> "Unknown tool: " + name;
+        };
+    }
+
+    static String agentToolTopApps(int days, String deviceName, boolean uz) {
+        UsageQuery q = new UsageQuery();
+        q.to = LocalDate.now();
+        q.from = q.to.minusDays(days - 1);
+        String wanted = agentNormalize(deviceName);
+        if (!wanted.isEmpty()) {
+            synchronized (LOCK) {
+                for (Map<String, Object> device : devices) {
+                    String name = agentDeviceName(device).toLowerCase(Locale.ROOT);
+                    if (name.length() >= 3 && wanted.contains(name) || name.contains(wanted)) { q.device = str(device, "id"); break; }
+                    String user = str(device, "user").toLowerCase(Locale.ROOT);
+                    if (user.length() >= 3 && (wanted.contains(user) || user.contains(wanted))) { q.user = str(device, "user"); break; }
+                }
+            }
+        }
+        Map<String, Object> report = usageReport(q);
+        StringBuilder out = new StringBuilder();
+        List<?> apps = (List<?>) report.get("apps");
+        int n = 0;
+        for (Object o : apps) {
+            if (n >= 15) break;
+            @SuppressWarnings("unchecked") Map<String, Object> app = (Map<String, Object>) o;
+            out.append(++n).append(". ").append(str(app, "l")).append(" — ").append(agentFmtMs(num(app, "ms"), uz));
+            long devs = num(app, "devices");
+            if (devs > 1) out.append(" (").append(devs).append(agentT(uz, " devices)", " qurilmada)"));
+            out.append("\n");
+        }
+        return n == 0
+            ? agentT(uz, "No app usage data in the last " + days + " day(s) yet.", "So'nggi " + days + " kunda ilovalar ishlatilishi bo'yicha ma'lumot yo'q.")
+            : out.toString().trim();
+    }
+
+    static String agentToolTopDevices(int days, boolean uz) {
+        UsageQuery q = new UsageQuery();
+        q.to = LocalDate.now();
+        q.from = q.to.minusDays(days - 1);
+        Map<String, Object> report = usageReport(q);
+        @SuppressWarnings("unchecked") List<Map<String, Object>> devs =
+            new ArrayList<>((List<Map<String, Object>>) report.get("devices"));
+        devs.sort((a, b) -> Long.compare(num(b, "totalMs"), num(a, "totalMs")));
+        StringBuilder out = new StringBuilder();
+        int n = 0;
+        for (Map<String, Object> d : devs) {
+            if (n >= 10 || num(d, "totalMs") <= 0) break;
+            out.append(++n).append(". ").append(str(d, "name")).append(" — ")
+                .append(agentFmtMs(num(d, "totalMs"), uz)).append("\n");
+        }
+        return n == 0
+            ? agentT(uz, "No usage data in the last " + days + " day(s) yet.", "So'nggi " + days + " kunda ishlatilish ma'lumoti yo'q.")
+            : out.toString().trim();
+    }
+
+    static String agentToolDevices(String status, boolean uz) {
+        String wanted = agentNormalize(status);
+        long now = System.currentTimeMillis();
+        StringBuilder out = new StringBuilder();
+        synchronized (LOCK) {
+            for (Map<String, Object> device : devices) {
+                boolean online = now - num(device, "lastSeen") < onlineWindow(device);
+                boolean show = switch (wanted) {
+                    case "online" -> online;
+                    case "offline" -> !online;
+                    case "pending" -> Boolean.TRUE.equals(device.get("pending"));
+                    default -> true;
+                };
+                if (!show) continue;
+                out.append(agentDeviceName(device)).append(" (").append(str(device, "platform")).append(", ")
+                    .append(str(device, "user")).append(") — ")
+                    .append(online ? agentT(uz, "online", "onlayn")
+                        : agentT(uz, "offline, last seen ", "offline, oxirgi marta ") + agentAgo(num(device, "lastSeen"), uz))
+                    .append("\n");
+            }
+        }
+        return out.length() == 0 ? agentT(uz, "No devices found.", "Qurilma topilmadi.") : out.toString().trim();
+    }
+
+    static String agentToolUsers(boolean uz) {
+        StringBuilder out = new StringBuilder();
+        synchronized (LOCK) {
+            for (Map<String, Object> user : users) {
+                long count = devices.stream().filter(d -> str(d, "user").equals(str(user, "username"))).count();
+                out.append(str(user, "username"));
+                if (!str(user, "fullName").isEmpty()) out.append(" (").append(str(user, "fullName")).append(")");
+                out.append(" — ").append(count).append(agentT(uz, " device(s)", " ta qurilma")).append("\n");
+            }
+        }
+        return out.length() == 0 ? agentT(uz, "No users yet.", "Hozircha foydalanuvchi yo'q.") : out.toString().trim();
+    }
+
+    static String agentToolNewApps(boolean uz) {
+        long now = System.currentTimeMillis();
+        StringBuilder out = new StringBuilder();
+        synchronized (LOCK) {
+            int shown = 0;
+            for (Map<String, Object> device : devices) {
+                Map<String, String> labels = new LinkedHashMap<>();
+                Object rawApps = device.get("apps");
+                if (rawApps instanceof List) for (Object o : (List<?>) rawApps) {
+                    if (o instanceof Map) labels.put(String.valueOf(((Map<?, ?>) o).get("p")), String.valueOf(((Map<?, ?>) o).get("l")));
+                }
+                for (String pkg : freshNewApps(device, now).keySet()) {
+                    if (shown++ >= 30) break;
+                    out.append(agentDeviceName(device)).append(": ").append(labels.getOrDefault(pkg, pkg)).append("\n");
+                }
+                if (shown >= 30) break;
+            }
+        }
+        return out.length() == 0
+            ? agentT(uz, "No new apps in the last day.", "So'nggi kunda yangi ilova yo'q.")
+            : out.toString().trim();
+    }
+
+    static String agentToolBlockApp(String app, String deviceName, boolean block, boolean uz, boolean[] changedOut) {
+        String candidate = agentNormalize(app);
+        String scopeText = agentNormalize(deviceName);
+        Map<String, Set<String>> resolved;
+        synchronized (LOCK) { resolved = agentResolveApp(candidate); }
+        if (resolved.isEmpty()) {
+            String domain = agentDomain(candidate);
+            if (domain != null) return agentSiteReply(domain, block, scopeText, uz, changedOut);
+            return agentT(uz,
+                "App not found: \"" + app.trim() + "\". Ask for the name as the phone shows it.",
+                "Ilova topilmadi: \"" + app.trim() + "\". Nomini telefondagi ko'rinishda yozing.");
+        }
+        int updated = 0;
+        synchronized (LOCK) {
+            for (Map<String, Object> device : agentScope(scopeText)) {
+                String platform = agentPlatformKey(device);
+                if (platform.equals("ios")) continue;
+                Set<String> keys = resolved.getOrDefault(platform, Set.of());
+                if (keys.isEmpty()) continue;
+                List<String> next = new ArrayList<>(strings(device.get("blockedApps")));
+                if (block) {
+                    for (String k : keys) if (!next.contains(k) && !isEssentialApp(str(device, "platform"), k)) next.add(k);
+                } else {
+                    next.removeAll(keys);
+                }
+                if (applyApps(device, next, actor())) { markChanged(device); updated++; }
+            }
+            if (updated > 0) save();
+        }
+        if (changedOut != null && changedOut.length > 0) changedOut[0] = updated > 0;
+        return agentT(uz,
+            block ? "Blocked \"" + app.trim() + "\" on " + updated + " device(s)." : "Allowed \"" + app.trim() + "\" on " + updated + " device(s).",
+            block ? "\"" + app.trim() + "\" " + updated + " ta qurilmada bloklandi." : "\"" + app.trim() + "\"ga " + updated + " ta qurilmada ruxsat berildi.");
+    }
+
+    static String agentToolBlockSite(String site, String deviceName, boolean block, boolean uz, boolean[] changedOut) {
+        String domain = agentDomain(agentNormalize(site));
+        if (domain == null) {
+            return agentT(uz, "That does not look like a site address: \"" + site.trim() + "\".",
+                "Bu sayt manziliga o'xshamaydi: \"" + site.trim() + "\".");
+        }
+        return agentSiteReply(domain, block, agentNormalize(deviceName), uz, changedOut);
     }
 
     /** Adds and/or removes websites on the chosen devices, or on all of them. */

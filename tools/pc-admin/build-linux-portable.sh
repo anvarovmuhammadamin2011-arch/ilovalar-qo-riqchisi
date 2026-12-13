@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="3.6.0"
+VERSION="3.7.0"
 JDK="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}"
 for tool in javac java jar; do
     [ -x "$JDK/bin/$tool" ] || [ -x "$JDK/bin/$tool.exe" ] || { echo "No $tool in $JDK/bin. Install JDK 17+ or set JAVA_HOME." >&2; exit 1; }
@@ -19,7 +19,7 @@ rm -rf "$OUT" && mkdir -p "$OUT/classes/web" "$OUT/mbsi/bin" "$OUT/mbsi/lib" "$O
 echo "Compiling..."
 "$JDK/bin/javac" --release 17 -encoding UTF-8 -nowarn -d "$OUT/classes" ./*.java
 "$JDK/bin/java" -cp "$OUT/classes" PcSelfTest
-cp admin.html user.html logo.png favicon.ico "$OUT/classes/web/"
+cp admin.html agent.html user.html logo.png favicon.ico "$OUT/classes/web/"
 "$JDK/bin/jar" --create --file "$OUT/mbsi/lib/mbsi.jar" --main-class CurboxAdmin -C "$OUT/classes" .
 cp logo.png "$OUT/mbsi/share/mbsi.png"
 printf '%s\n' "$VERSION" > "$OUT/mbsi/VERSION"

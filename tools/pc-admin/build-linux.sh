@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION="3.6.0"
+VERSION="3.7.0"
 JDK="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}"
 for tool in javac java jar jpackage; do
     [ -x "$JDK/bin/$tool" ] || { echo "No $tool in $JDK/bin. Install JDK 17+ or set JAVA_HOME." >&2; exit 1; }
@@ -20,7 +20,7 @@ echo "Compiling..."
 rm -rf build/linux && mkdir -p build/linux/classes/web build/linux/input dist
 "$JDK/bin/javac" --release 17 -encoding UTF-8 -d build/linux/classes ./*.java
 "$JDK/bin/java" -cp build/linux/classes PcSelfTest
-cp admin.html user.html logo.png favicon.ico build/linux/classes/web/
+cp admin.html agent.html user.html logo.png favicon.ico build/linux/classes/web/
 "$JDK/bin/jar" --create --file build/linux/input/mbsi.jar --main-class CurboxAdmin -C build/linux/classes .
 
 echo "Packaging the app with its own Java..."

@@ -72,7 +72,7 @@ final class PcUser {
     static final String MODE_ADMIN = "admin";
     static final String MODE_USER = "user";
     static final String MODE_NONE = "none";
-    static final String APP_VERSION = "3.6.0 (PC)";
+    static final String APP_VERSION = "3.7.0 (PC)";
     static final int AGENT_PORT = CurboxAdmin.envInt("CURBOX_AGENT_PORT", 8788);
     static final int SETUP_PORT = CurboxAdmin.envInt("CURBOX_SETUP_PORT", 8789);
     static final int DEFAULT_ADMIN_PORT = 8787;

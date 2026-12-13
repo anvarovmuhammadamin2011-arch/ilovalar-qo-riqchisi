@@ -2,18 +2,18 @@
 # Build context: tools/pc-admin. Works the same on any host that runs Docker.
 FROM eclipse-temurin:17-jdk AS build
 WORKDIR /src
-COPY *.java admin.html user.html logo.png favicon.ico ./
+COPY *.java admin.html agent.html user.html logo.png favicon.ico ./
 RUN mkdir -p classes/web \
  && javac --release 17 -encoding UTF-8 -d classes *.java \
  && java -cp classes PcSelfTest \
- && cp admin.html user.html logo.png favicon.ico classes/web/ \
+ && cp admin.html agent.html user.html logo.png favicon.ico classes/web/ \
  && jar --create --file mbsi-server.jar --main-class CurboxAdmin -C classes .
 
 # The Linux computer app (mbsi_amd64.deb), built from the same code on every deploy, so the
 # download is always the current version. A failure here only leaves the .deb out.
 FROM eclipse-temurin:17-jdk AS linux
 WORKDIR /src
-COPY *.java admin.html user.html logo.png favicon.ico build-linux.sh build-linux-portable.sh build-mac-portable.sh ./
+COPY *.java admin.html agent.html user.html logo.png favicon.ico build-linux.sh build-linux-portable.sh build-mac-portable.sh ./
 RUN (sed -i 's/\r$//' build-linux.sh && bash build-linux.sh) || echo "Linux package was not built"; mkdir -p dist
 # For Omarchy, Arch and any Linux with systemd: the app on the computer's own Java.
 RUN (sed -i 's/\r$//' build-linux-portable.sh && bash build-linux-portable.sh) || echo "Portable Linux package was not built"

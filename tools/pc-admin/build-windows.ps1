@@ -14,7 +14,7 @@ param([switch]$Install)
 
 $ErrorActionPreference = 'Stop'
 $AppName = 'Curbox for PC'
-$Version = '3.6.0'
+$Version = '3.7.0'
 $Here = $PSScriptRoot
 
 function Find-Jdk {
@@ -47,7 +47,7 @@ if ($LASTEXITCODE -ne 0) { throw 'javac failed' }
 if ($LASTEXITCODE -ne 0) { throw 'self test failed' }
 
 # The page, logo and icon ship inside the jar under web/.
-foreach ($file in @('admin.html', 'user.html', 'logo.png', 'favicon.ico')) {
+foreach ($file in @('admin.html', 'agent.html', 'user.html', 'logo.png', 'favicon.ico')) {
     Copy-Item (Join-Path $Here $file) (Join-Path $Classes 'web') -Force
 }
 
