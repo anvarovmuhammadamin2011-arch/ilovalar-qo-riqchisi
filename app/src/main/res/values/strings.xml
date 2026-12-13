@@ -1504,7 +1504,7 @@
     <string name="settings_code_done">Settings are open for 10 minutes.</string>
     <string name="protection_grant_all">Give permission to manage</string>
     <string name="protection_grant_all_title">Permission to manage this phone</string>
-    <string name="protection_grant_all_body">So your admin can manage this phone, MBSI needs:\n\n• notifications\n• the MBSI service (Accessibility)\n• showing block messages\n• running in the background\n• uninstall protection with your admin\'s code\n\nAndroid asks for each one on its own screen. MBSI opens them one after another. Turn each one on, then come back.</string>
+    <string name="protection_grant_all_body">So your admin can manage this phone, MBSI needs only two things:\n\n• uninstall protection with your admin\'s six digit code\n• the MBSI service (Accessibility)\n\nAndroid asks for each one on its own screen. MBSI opens them one after another. Turn each one on, then come back.</string>
     <string name="protection_grant_all_yes">Allow</string>
     <string name="protection_grant_all_done">Everything is on. Your admin can manage this phone.</string>
     <string name="protection_grant_all_partly">Some permissions are still off. Tap Give permission to manage to try again.</string>

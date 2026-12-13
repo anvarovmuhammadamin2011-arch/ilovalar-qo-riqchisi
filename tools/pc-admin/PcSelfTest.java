@@ -25,6 +25,7 @@ final class PcSelfTest {
         linkFile();
         resetGuard();
         reportWorkbook();
+        agent();
         for (String problem : IosDns.selfTest()) check(problem, false);
         check("iPhone DNS and profile", IosDns.selfTest().isEmpty());
         System.out.println(passed + " passed, " + failed + " failed");
@@ -275,6 +276,46 @@ final class PcSelfTest {
             }
         }
         return parts;
+    }
+
+    /** The agent's command reading: Uzbek and English phrases land on the right action. */
+    static void agent() {
+        check("agent most used apps (uz)", CurboxAdmin.agentIntent(CurboxAdmin.agentNormalize(
+            "eng ko'p ishlatiladigan ilovalarni chiqar")) == CurboxAdmin.AgentIntent.TOP_APPS);
+        check("agent most used apps (en)", CurboxAdmin.agentIntent(CurboxAdmin.agentNormalize(
+            "show most used apps")) == CurboxAdmin.AgentIntent.TOP_APPS);
+        check("agent top devices", CurboxAdmin.agentIntent(CurboxAdmin.agentNormalize(
+            "bugun kim ko'p ishlatdi")) == CurboxAdmin.AgentIntent.TOP_DEVICES);
+        check("agent block app", CurboxAdmin.agentIntent(CurboxAdmin.agentNormalize(
+            "telegramni blokla")) == CurboxAdmin.AgentIntent.BLOCK_APP);
+        check("agent unblock app", CurboxAdmin.agentIntent(CurboxAdmin.agentNormalize(
+            "telegramga ruxsat ber")) == CurboxAdmin.AgentIntent.UNBLOCK_APP);
+        check("agent block site", CurboxAdmin.agentIntent(CurboxAdmin.agentNormalize(
+            "youtube.com saytini blokla")) == CurboxAdmin.AgentIntent.BLOCK_SITE);
+        check("agent bare domain is a site", CurboxAdmin.agentIntent(CurboxAdmin.agentNormalize(
+            "youtube.com ni blokla")) == CurboxAdmin.AgentIntent.BLOCK_SITE);
+        check("agent package is not a site", CurboxAdmin.agentIntent(CurboxAdmin.agentNormalize(
+            "com.whatsapp ni blokla")) == CurboxAdmin.AgentIntent.BLOCK_APP);
+        check("agent online", CurboxAdmin.agentIntent(CurboxAdmin.agentNormalize(
+            "hozir onlayn qurilmalar")) == CurboxAdmin.AgentIntent.ONLINE);
+        check("agent offline", CurboxAdmin.agentIntent(CurboxAdmin.agentNormalize(
+            "ulanmagan qurilmalar")) == CurboxAdmin.AgentIntent.OFFLINE);
+        check("agent pending", CurboxAdmin.agentIntent(CurboxAdmin.agentNormalize(
+            "tasdiq kutayotgan qurilmalar")) == CurboxAdmin.AgentIntent.PENDING);
+        check("agent help", CurboxAdmin.agentIntent(CurboxAdmin.agentNormalize("yordam"))
+            == CurboxAdmin.AgentIntent.HELP);
+        check("agent unknown", CurboxAdmin.agentIntent(CurboxAdmin.agentNormalize("ob-havo qanday"))
+            == CurboxAdmin.AgentIntent.UNKNOWN);
+        check("agent ranges", CurboxAdmin.agentRange("bugun")[1] == 1
+            && CurboxAdmin.agentRange("kecha")[0] == 1 && CurboxAdmin.agentRange("kecha")[1] == 1
+            && CurboxAdmin.agentRange("so'nggi 3 kun")[1] == 3
+            && CurboxAdmin.agentRange("oxirgi oyda")[1] == 30
+            && CurboxAdmin.agentRange("ilovalar")[1] == 7);
+        check("agent candidate keeps the app name", CurboxAdmin.agentCandidate(
+            CurboxAdmin.agentNormalize("hamma qurilmada telegramni blokla")).contains("telegram"));
+        check("agent durations", CurboxAdmin.agentFmtMs(90 * 60000, true).equals("1 soat 30 daqiqa")
+            && CurboxAdmin.agentFmtMs(5 * 60000, false).equals("5 min")
+            && CurboxAdmin.agentFmtMs(3600000, false).equals("1 h"));
     }
 
     static Map<String, Object> schedule(List<Integer> days, String start, String end) {

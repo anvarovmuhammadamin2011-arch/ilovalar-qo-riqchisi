@@ -124,6 +124,11 @@ class ProtectionActivity : AppCompatActivity(), FixedBrandColors {
      * needs, one after another. Android allows no single dialog for all of them.
      */
     private enum class GrantStep { NOTIFICATIONS, SERVICE, OVERLAY, NOTIFICATION_ACCESS, BATTERY, UNINSTALL }
+    // Managed setup asks for only two Android screens: uninstall protection first (Android then
+    // refuses to remove MBSI at once, before anything else was granted), then the accessibility
+    // service, which does all the blocking. Overlay, notification access, battery and
+    // notifications stay optional rows below.
+    private val grantFlow = listOf(GrantStep.UNINSTALL, GrantStep.SERVICE)
     private var grantRunning = false
     private val grantTried = mutableSetOf<GrantStep>()
     private var waitingForSettings = false
@@ -236,14 +241,14 @@ class ProtectionActivity : AppCompatActivity(), FixedBrandColors {
             .show()
     }
 
-    /** Opens the next Android screen that is still needed; each step is tried once per run. */
+    /** Opens the next Android screen of [grantFlow] that is still needed; each step once per run. */
     private fun continueGrantAll() {
         if (!grantRunning) return
-        val next = GrantStep.values().firstOrNull { it !in grantTried && !isDone(it) }
+        val next = grantFlow.firstOrNull { it !in grantTried && !isDone(it) }
         if (next == null) {
             grantRunning = false
             render()
-            val allDone = GrantStep.values().all { isDone(it) }
+            val allDone = grantFlow.all { isDone(it) }
             Toast.makeText(this, if (allDone) R.string.protection_grant_all_done else R.string.protection_grant_all_partly, Toast.LENGTH_LONG).show()
             return
         }
@@ -346,7 +351,7 @@ class ProtectionActivity : AppCompatActivity(), FixedBrandColors {
             Item(
                 R.drawable.ic_curbox_layers, getString(R.string.protection_item_overlay),
                 getString(R.string.protection_item_overlay_short), getString(R.string.protection_item_overlay_long),
-                ready = isDone(GrantStep.OVERLAY), required = true,
+                ready = isDone(GrantStep.OVERLAY), required = false,
                 fix = { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
             ),
             Item(
@@ -367,7 +372,7 @@ class ProtectionActivity : AppCompatActivity(), FixedBrandColors {
             Item(
                 R.drawable.ic_notifications_outline, getString(R.string.protection_item_notif_access),
                 getString(R.string.protection_item_notif_access_short), getString(R.string.protection_item_notif_access_long),
-                ready = isDone(GrantStep.NOTIFICATION_ACCESS), required = true, fix = { openPastRestriction(null, ::openNotificationAccess) }
+                ready = isDone(GrantStep.NOTIFICATION_ACCESS), required = false, fix = { openPastRestriction(null, ::openNotificationAccess) }
             ),
             Item(
                 R.drawable.ic_notifications_outline, getString(R.string.protection_item_notifications),
@@ -454,7 +459,7 @@ class ProtectionActivity : AppCompatActivity(), FixedBrandColors {
         binding.tvModeBody.setText(if (owner) R.string.protection_mode_full_body else R.string.protection_mode_standard_body)
         binding.releaseSection.visibility = if (config.isLinked() && !setupMode) View.VISIBLE else View.GONE
         renderUninstall()
-        binding.btnGrantAll.visibility = if (GrantStep.values().all { isDone(it) }) View.GONE else View.VISIBLE
+        binding.btnGrantAll.visibility = if (grantFlow.all { isDone(it) }) View.GONE else View.VISIBLE
     }
 
     /** Ends the first sign in. Missing required items get one honest warning first. */

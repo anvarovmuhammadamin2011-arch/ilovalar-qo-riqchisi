@@ -1,0 +1,3 @@
+IMPROVEMENTS:
+• A phone linked to an admin is locked from the first minute. Removing MBSI or turning its permissions off always asks for the admin's six digit code.
+• Setup now asks for only two permissions: uninstall protection and the accessibility service. Block messages, hidden notifications, battery and notifications are optional.

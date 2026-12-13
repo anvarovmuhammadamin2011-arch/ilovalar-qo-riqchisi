@@ -151,13 +151,14 @@ class AntiUninstallBlocker : BaseBlocker() {
         settingsJob = scope.launch {
             service.dataStoreManager.settings.collectLatest {
                 config = it.antiUninstallConfig2
-                // On any admin-linked device the granted permissions (accessibility, device
-                // admin, uninstall) are protected: turning them off needs the six digit code.
-                // This blocker only runs while accessibility is already ON, so it guards
-                // disabling, never the first-time enable during onboarding.
+                // On any admin-linked device protection is on from the first moment this service
+                // runs: removing MBSI or turning a permission off always needs the six digit
+                // code, even before the optional permissions were granted. This blocker only
+                // runs while accessibility is already ON, so first-time enabling during setup
+                // (and Android's device admin activation screen) is never stopped.
                 adminCodeRequired = it.adminLinkConfig.isLinked()
                 linkConfig = it.adminLinkConfig
-                if (adminCodeRequired) neth.iecal.curbox.utils.ProtectionLock.noteLinked(service)
+                if (adminCodeRequired) neth.iecal.curbox.utils.ProtectionLock.lock(service)
             }
         }
     }
@@ -243,9 +244,9 @@ class AntiUninstallBlocker : BaseBlocker() {
         if (pkg == service.packageName) return
         val passwordProtected = managed || (current.isEnabled && current.mode == AntiUninstallMode.PASSWORD)
         // A phone linked to an admin is guarded against uninstalling from the moment it is linked:
-        // setup never taps Uninstall, Force stop or Clear data. The permission guard, and a
-        // password set on the phone itself, start only once every permission is granted, so
-        // setup on a new phone is never blocked.
+        // setup never taps Uninstall, Force stop or Clear data. Its App info and permission
+        // screens are closed too (isArmed); a password set on the phone itself starts once every
+        // permission is granted. Setup only needs Android's activation screens, never these.
         if (passwordProtected && (managed || isArmed())) {
             // Tapping Uninstall, Force stop or Clear data for Curbox, or the system uninstall question.
             if (isDangerClick(event, pkg) || isUninstallDialog(event, pkg)) {
@@ -253,8 +254,8 @@ class AntiUninstallBlocker : BaseBlocker() {
                 bounce()
                 return
             }
-            // A managed phone with every permission granted: MBSI's App info and permission
-            // screens are closed, until the admin's code opens Settings for a while.
+            // A managed phone: MBSI's App info and permission screens are closed, until the
+            // admin's code opens Settings for a while.
             if (managed && isArmed() && !neth.iecal.curbox.utils.ProtectionLock.isWindowOpen(service) &&
                 (clickOpensCurbox(event, pkg) || isOwnPermissionScreen(event, pkg))
             ) {
@@ -317,8 +318,8 @@ class AntiUninstallBlocker : BaseBlocker() {
                 bounce()
                 return
             }
-            // Once every permission is granted, a list that shows MBSI's service ("MBSI himoyasi",
-            // with its On switch) is closed too, not only a tap on it.
+            // On a linked phone, a list that shows MBSI's service ("MBSI himoyasi", with its On
+            // switch) is closed too, not only a tap on it.
             if (managed && isArmed() && hasAnyText(root, listOf(serviceLabel))) {
                 bounce()
                 return
@@ -349,13 +350,14 @@ class AntiUninstallBlocker : BaseBlocker() {
     }
 
     /**
-     * True once protection should act: every permission of the Protection screen was granted, or
-     * a linked phone had its two minutes of setup. That is remembered (ProtectionLock), so turning
+     * True once protection should act. A linked phone locks the moment its service sees the link
+     * (setupBlocker), before any other permission was granted. A phone with its own password
+     * locks once every permission was granted. That is remembered (ProtectionLock), so turning
      * one permission off later does not lift it. Rechecked at most every few seconds until then.
      */
     private fun isArmed(): Boolean {
         if (neth.iecal.curbox.utils.ProtectionLock.isLocked(service)) return true
-        if (adminCodeRequired && neth.iecal.curbox.utils.ProtectionLock.setupTimeOver(service)) {
+        if (adminCodeRequired) {
             neth.iecal.curbox.utils.ProtectionLock.lock(service)
             return true
         }
@@ -694,8 +696,9 @@ class AntiUninstallBlocker : BaseBlocker() {
 
     /**
      * Curbox's own App info or permission screens (overlay, notifications, battery, usage access,
-     * force stop) in Settings or a permission app. Only once setup is done: while a permission is
-     * still missing, the admin must be able to grant it. Afterwards the admin's code opens them.
+     * force stop) in Settings or a permission app. On a linked phone they are closed from the
+     * moment of linking; setup needs only Android's activation screens. The admin's code opens
+     * these screens for a while, so an optional permission can still be granted with the code.
      */
     private fun isOwnPermissionScreen(event: AccessibilityEvent, pkg: String): Boolean {
         val type = event.eventType

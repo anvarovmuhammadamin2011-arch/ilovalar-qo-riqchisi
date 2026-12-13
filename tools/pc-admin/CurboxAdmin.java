@@ -868,6 +868,9 @@ public class CurboxAdmin {
                     case "/api/admin/schedules/add":
                         if (requireAdmin(ex)) adminAddSchedule(ex);
                         return;
+                    case "/api/admin/agent":
+                        if (requireAdmin(ex)) adminAgent(ex);
+                        return;
                     case "/api/device/release":
                         deviceRelease(ex);
                         return;
@@ -1951,6 +1954,391 @@ public class CurboxAdmin {
         Map<String, Object> out = ok();
         out.put("policyVersion", version);
         sendJson(ex, 200, out);
+    }
+
+    // ---------------------------------------------------------------- agent
+
+    /** What a typed admin command asks for. */
+    enum AgentIntent { HELP, TOP_APPS, TOP_DEVICES, ONLINE, OFFLINE, DEVICES, USERS, PENDING, NEW_APPS,
+        BLOCK_APP, UNBLOCK_APP, BLOCK_SITE, UNBLOCK_SITE, GREETING, UNKNOWN }
+
+    /** One apostrophe kind, so "o‘quvchi", "o'quvchi" and "O‘QUVCHI" read the same. */
+    static String agentNormalize(String text) {
+        String s = text == null ? "" : text.toLowerCase(Locale.ROOT);
+        s = s.replace('‘', '\'').replace('’', '\'').replace('ʻ', '\'').replace('ʼ', '\'').replace('`', '\'');
+        s = s.replaceAll("[^a-z0-9а-яё.\\s']", " ");
+        return s.replaceAll("\\s+", " ").trim();
+    }
+
+    static boolean agentHas(String t, String... words) {
+        for (String w : words) if (t.contains(w)) return true;
+        return false;
+    }
+
+    static boolean agentWord(String t, String word) {
+        for (String token : t.split(" ")) if (token.equals(word)) return true;
+        return false;
+    }
+
+    /** The first domain like word ("youtube.com"), not an Android package ("com.whatsapp"). */
+    static String agentDomain(String t) {
+        java.util.regex.Matcher m = Pattern.compile("[a-z0-9-]+(\\.[a-z0-9-]+)+").matcher(t);
+        while (m.find()) {
+            String d = m.group();
+            String last = d.substring(d.lastIndexOf('.') + 1);
+            if (last.length() >= 2 && !d.startsWith("com.") && !d.startsWith("org.") && !d.startsWith("net.")) return d;
+        }
+        return null;
+    }
+
+    static AgentIntent agentIntent(String t) {
+        if (t.isEmpty()) return AgentIntent.UNKNOWN;
+        if (agentHas(t, "yordam", "help", "nima qila", "imkoniyat")) return AgentIntent.HELP;
+        boolean unblock = agentHas(t, "unblock", "ruxsat ber", "ochib ber", "razblok", "разблок", "blokni och");
+        boolean block = agentHas(t, "blok", "block", "заблок", "заблокир");
+        if (unblock || block) {
+            boolean site = agentHas(t, "sayt", "site", "веб")
+                || (agentDomain(t) != null && !agentHas(t, "ilova", "app", "dastur"));
+            if (site) return unblock ? AgentIntent.UNBLOCK_SITE : AgentIntent.BLOCK_SITE;
+            return unblock ? AgentIntent.UNBLOCK_APP : AgentIntent.BLOCK_APP;
+        }
+        boolean usage = agentHas(t, "ko'p ishlat", "eng ko'p", "most used", "ishlatilgan", "ishlatadigan");
+        if (usage && agentHas(t, "ilova", "dastur", "app", "program")) return AgentIntent.TOP_APPS;
+        if (usage && agentHas(t, "kim", "qurilma", "device", "o'quvchi", "foydalanuvchi")) return AgentIntent.TOP_DEVICES;
+        if (agentHas(t, "yangi ilova", "yangi dastur", "new app")) return AgentIntent.NEW_APPS;
+        if (agentHas(t, "offline", "oflayn", "ulanmagan", "yo'qolgan")) return AgentIntent.OFFLINE;
+        if (agentHas(t, "onlayn", "online", "ulangan", "ulanib")) return AgentIntent.ONLINE;
+        if (agentHas(t, "tasdiq", "kutayotgan", "pending", "approve")) return AgentIntent.PENDING;
+        if (agentHas(t, "foydalanuvchilar", "o'quvchilar", "students")) return AgentIntent.USERS;
+        if (agentHas(t, "qurilma", "devices", "telefonlar")) return AgentIntent.DEVICES;
+        if (agentHas(t, "salom", "assalom", "hello")) return AgentIntent.GREETING;
+        return AgentIntent.UNKNOWN;
+    }
+
+    /** {days ago of the last day, number of days}: "bugun" is today only, default the last week. */
+    static int[] agentRange(String t) {
+        if (agentWord(t, "kecha")) return new int[] {1, 1};
+        if (agentWord(t, "bugun")) return new int[] {0, 1};
+        java.util.regex.Matcher m = Pattern.compile("(\\d+)\\s*kun").matcher(t);
+        if (m.find()) return new int[] {0, Math.min(92, Math.max(1, Integer.parseInt(m.group(1))))};
+        if (agentWord(t, "oy") || agentWord(t, "oyda") || agentWord(t, "oyning")) return new int[] {0, 30};
+        if (agentWord(t, "hafta")) return new int[] {0, 7};
+        return new int[] {0, 7};
+    }
+
+    private static final Set<String> AGENT_STOP = Set.of(
+        "blokla", "bloklash", "bloklan", "bloklansin", "blok", "block", "blocking", "unblock", "ruxsat", "ber",
+        "ochib", "och", "ni", "ga", "da", "barcha", "hamma", "hammasini", "hammasiga", "ilova", "ilovani",
+        "ilovalar", "ilovalarni", "app", "apps", "dastur", "dasturni", "sayt", "saytni", "saytlar", "site",
+        "sites", "qurilmada", "qurilmadagi", "qurilmalar", "qurilmalarni", "telefonida", "telefonidagi",
+        "chiqar", "chiqarsin", "ko'rsat", "ko'rsatsin", "show", "list", "the", "a", "an", "on", "all", "usa",
+        "uchun", "bilan", "va", "ham", "in", "to", "для", "все", "всех");
+
+    /** What is left of the command after the action words: usually the app or site name. */
+    static String agentCandidate(String t) {
+        StringBuilder out = new StringBuilder();
+        for (String token : t.split(" ")) {
+            if (!token.isEmpty() && !AGENT_STOP.contains(token)) {
+                if (out.length() > 0) out.append(' ');
+                out.append(token);
+            }
+        }
+        return out.toString().trim();
+    }
+
+    static String agentDeviceName(Map<String, Object> device) {
+        String full = str(device, "fullName");
+        if (!full.isEmpty()) return full;
+        String name = str(device, "name");
+        return name.isEmpty() ? str(device, "user") : name;
+    }
+
+    static String agentPlatformKey(Map<String, Object> device) {
+        String p = str(device, "platform");
+        return p.equals("windows") || p.equals("linux") || p.equals("mac") || p.equals("ios") ? p : "android";
+    }
+
+    /** Devices the command names by student, device or login; all of them when it names none. Call with LOCK held. */
+    static List<Map<String, Object>> agentScope(String t) {
+        List<Map<String, Object>> matched = new ArrayList<>();
+        for (Map<String, Object> device : devices) {
+            for (String key : new String[] {"fullName", "name", "user"}) {
+                String v = str(device, key).toLowerCase(Locale.ROOT);
+                if (v.length() >= 3 && t.contains(v)) { matched.add(device); break; }
+            }
+        }
+        return matched.isEmpty() ? new ArrayList<>(devices) : matched;
+    }
+
+    /**
+     * App keys a name means, per platform: the built in list ("Telegram"), then what the devices
+     * themselves reported (their labels). Call with LOCK held.
+     */
+    static Map<String, Set<String>> agentResolveApp(String candidate) {
+        Map<String, Set<String>> out = new LinkedHashMap<>();
+        if (candidate.isEmpty()) return out;
+        for (Map<String, Object> known : KNOWN_APPS) {
+            String name = str(known, "name").toLowerCase(Locale.ROOT);
+            if (candidate.contains(name) || (candidate.length() >= 4 && name.startsWith(candidate))) {
+                for (String platform : new String[] {"android", "windows", "linux", "mac"}) {
+                    Object keys = known.get(platform);
+                    if (keys instanceof List) for (Object k : (List<?>) keys) {
+                        out.computeIfAbsent(platform, x -> new LinkedHashSet<>()).add(String.valueOf(k));
+                    }
+                }
+            }
+        }
+        if (!out.isEmpty()) return out;
+        for (Map<String, Object> device : devices) {
+            String platform = agentPlatformKey(device);
+            Object rawApps = device.get("apps");
+            if (!(rawApps instanceof List)) continue;
+            for (Object o : (List<?>) rawApps) {
+                if (!(o instanceof Map)) continue;
+                Map<?, ?> app = (Map<?, ?>) o;
+                String label = String.valueOf(app.get("l")).toLowerCase(Locale.ROOT);
+                String key = String.valueOf(app.get("p"));
+                if (label.equals(candidate) || label.contains(candidate) || candidate.contains(label)) {
+                    out.computeIfAbsent(platform, x -> new LinkedHashSet<>()).add(key);
+                }
+            }
+        }
+        return out;
+    }
+
+    static String agentFmtMs(long ms, boolean uz) {
+        long min = ms / 60000;
+        if (min >= 60) {
+            long m = min % 60;
+            return m > 0 ? (min / 60) + (uz ? " soat " : " h ") + m + (uz ? " daqiqa" : " min")
+                : (min / 60) + (uz ? " soat" : " h");
+        }
+        if (min >= 1) return min + (uz ? " daqiqa" : " min");
+        return Math.max(1, ms / 1000) + (uz ? " soniya" : " sec");
+    }
+
+    static String agentAgo(long lastSeen, boolean uz) {
+        if (lastSeen <= 0) return uz ? "hech qachon" : "never";
+        long sec = Math.max(0, (System.currentTimeMillis() - lastSeen) / 1000);
+        if (sec < 60) return uz ? "hozirgina" : "just now";
+        if (sec < 3600) return (sec / 60) + (uz ? " daqiqa oldin" : " min ago");
+        if (sec < 86400) return (sec / 3600) + (uz ? " soat oldin" : " h ago");
+        return (sec / 86400) + (uz ? " kun oldin" : " d ago");
+    }
+
+    static String agentT(boolean uz, String en, String uzText) { return uz ? uzText : en; }
+
+    static String agentHelp(boolean uz) {
+        return uz
+            ? "Men quyidagilarni qila olaman:\n• \"Eng ko'p ishlatiladigan ilovalarni chiqar\" (bugun, oxirgi 7 kun, 30 kun deb yozish mumkin)\n• \"Bugun kim ko'p ishlatdi?\"\n• \"Onlayn/offline qurilmalar\", \"yangi qurilmalar\"\n• \"Telegramni blokla\" yoki \"Telegramga ruxsat ber\" (ism yozilsa, o'sha telefonda)\n• \"youtube.com saytini blokla\"\n• \"Yangi ilovalar\", \"tasdiq kutayotgan qurilmalar\", \"foydalanuvchilar\""
+            : "I can do these:\n• \"Most used apps\" (say today, last 7 or 30 days)\n• \"Who used the most today?\"\n• \"Online/offline devices\", \"new devices\"\n• \"Block Telegram\" or \"Allow Telegram\" (name a device to do it there only)\n• \"Block the youtube.com site\"\n• \"New apps\", \"devices waiting for approval\", \"users\"";
+    }
+
+    /** POST /api/admin/agent {text, lang}: the admin writes a command, the agent runs it and answers in text. */
+    static void adminAgent(HttpExchange ex) throws IOException {
+        Map<String, Object> body = readJsonObject(ex);
+        String raw = str(body, "text");
+        boolean uz = "uz".equals(str(body, "lang"));
+        String t = agentNormalize(raw);
+        AgentIntent intent = agentIntent(t);
+        StringBuilder reply = new StringBuilder();
+        boolean changed = false;
+        long now = System.currentTimeMillis();
+        switch (intent) {
+            case HELP -> reply.append(agentHelp(uz));
+            case GREETING -> {
+                synchronized (LOCK) {
+                    long online = devices.stream().filter(d -> now - num(d, "lastSeen") < onlineWindow(d)).count();
+                    reply.append(agentT(uz, "Hello! ", "Salom! "));
+                    reply.append(agentT(uz,
+                        devices.size() + " devices, " + online + " online now. Write \"help\" to see what I can do.",
+                        devices.size() + " ta qurilma, hozir " + online + " tasi onlayn. Nima qila olishimni ko'rish uchun \"yordam\" deb yozing."));
+                }
+            }
+            case TOP_APPS, TOP_DEVICES -> {
+                int[] range = agentRange(t);
+                UsageQuery q = new UsageQuery();
+                q.to = LocalDate.now().minusDays(range[0]);
+                q.from = q.to.minusDays(range[1] - 1);
+                synchronized (LOCK) {
+                    for (Map<String, Object> device : devices) {
+                        String name = agentDeviceName(device).toLowerCase(Locale.ROOT);
+                        if (name.length() >= 3 && t.contains(name)) { q.device = str(device, "id"); break; }
+                        String user = str(device, "user").toLowerCase(Locale.ROOT);
+                        if (!q.user.isEmpty() || user.length() < 3 || !t.contains(user)) continue;
+                        q.user = str(device, "user");
+                    }
+                }
+                Map<String, Object> report = usageReport(q);
+                String period = agentT(uz, "last " + range[1] + " day(s)", "oxirgi " + range[1] + " kun");
+                if (intent == AgentIntent.TOP_APPS) {
+                    reply.append(agentT(uz, "Most used apps (" + period + "):\n", "Eng ko'p ishlatiladigan ilovalar (" + period + "):\n"));
+                    List<?> apps = (List<?>) report.get("apps");
+                    int n = 0;
+                    for (Object o : apps) {
+                        if (n >= 15) break;
+                        @SuppressWarnings("unchecked") Map<String, Object> app = (Map<String, Object>) o;
+                        reply.append(++n).append(". ").append(str(app, "l")).append(" — ")
+                            .append(agentFmtMs(num(app, "ms"), uz));
+                        long devs = num(app, "devices");
+                        if (devs > 1) reply.append(" (").append(devs).append(agentT(uz, " devices)", " qurilmada)"));
+                        reply.append("\n");
+                    }
+                    if (n == 0) reply.append(agentT(uz, "No app usage data for this period yet.", "Bu davrda ilovalar ishlatilishi bo'yicha ma'lumot yo'q."));
+                } else {
+                    reply.append(agentT(uz, "Who used the most (" + period + "):\n", "Eng ko'p ishlatganlar (" + period + "):\n"));
+                    @SuppressWarnings("unchecked") List<Map<String, Object>> devs =
+                        new ArrayList<>((List<Map<String, Object>>) report.get("devices"));
+                    devs.sort((a, b) -> Long.compare(num(b, "totalMs"), num(a, "totalMs")));
+                    int n = 0;
+                    for (Map<String, Object> d : devs) {
+                        if (n >= 10 || num(d, "totalMs") <= 0) break;
+                        reply.append(++n).append(". ").append(str(d, "name")).append(" — ")
+                            .append(agentFmtMs(num(d, "totalMs"), uz)).append("\n");
+                    }
+                    if (n == 0) reply.append(agentT(uz, "No usage data for this period yet.", "Bu davrda ishlatilish ma'lumoti yo'q."));
+                }
+            }
+            case ONLINE, OFFLINE, DEVICES, PENDING -> {
+                synchronized (LOCK) {
+                    List<String> lines = new ArrayList<>();
+                    for (Map<String, Object> device : devices) {
+                        boolean online = now - num(device, "lastSeen") < onlineWindow(device);
+                        boolean show = switch (intent) {
+                            case ONLINE -> online;
+                            case OFFLINE -> !online;
+                            case PENDING -> Boolean.TRUE.equals(device.get("pending"));
+                            default -> true;
+                        };
+                        if (!show) continue;
+                        String line = agentDeviceName(device) + " (" + str(device, "platform") + ", " + str(device, "user") + ") — "
+                            + (online ? agentT(uz, "online", "onlayn") : agentT(uz, "offline, last seen ", "offline, oxirgi marta ") + agentAgo(num(device, "lastSeen"), uz));
+                        lines.add(line);
+                    }
+                    if (lines.isEmpty()) {
+                        reply.append(agentT(uz, "None found.", "Hech narsa topilmadi."));
+                    } else {
+                        reply.append(agentT(uz, lines.size() + " device(s):\n", lines.size() + " ta qurilma:\n"));
+                        for (String line : lines) reply.append(line).append("\n");
+                    }
+                }
+            }
+            case USERS -> {
+                synchronized (LOCK) {
+                    for (Map<String, Object> user : users) {
+                        long count = devices.stream().filter(d -> str(d, "user").equals(str(user, "username"))).count();
+                        reply.append(str(user, "username"));
+                        // Reports show the person's name when the admin gave the user one.
+                        if (!str(user, "fullName").isEmpty()) reply.append(" (").append(str(user, "fullName")).append(")");
+                        reply.append(" — ").append(count).append(agentT(uz, " device(s)", " ta qurilma")).append("\n");
+                    }
+                    if (users.isEmpty()) reply.append(agentT(uz, "No users yet.", "Hozircha foydalanuvchi yo'q."));
+                }
+            }
+            case NEW_APPS -> {
+                synchronized (LOCK) {
+                    int shown = 0;
+                    for (Map<String, Object> device : devices) {
+                        Map<String, String> labels = new LinkedHashMap<>();
+                        Object rawApps = device.get("apps");
+                        if (rawApps instanceof List) for (Object o : (List<?>) rawApps) {
+                            if (o instanceof Map) labels.put(String.valueOf(((Map<?, ?>) o).get("p")), String.valueOf(((Map<?, ?>) o).get("l")));
+                        }
+                        for (String pkg : freshNewApps(device, now).keySet()) {
+                            if (shown++ >= 30) break;
+                            reply.append(agentDeviceName(device)).append(": ").append(labels.getOrDefault(pkg, pkg)).append("\n");
+                        }
+                        if (shown >= 30) break;
+                    }
+                    if (shown == 0) reply.append(agentT(uz, "No new apps in the last day.", "So'nggi kunda yangi ilova yo'q."));
+                }
+            }
+            case BLOCK_APP, UNBLOCK_APP -> {
+                boolean block = intent == AgentIntent.BLOCK_APP;
+                String candidate = agentCandidate(t);
+                Map<String, Set<String>> resolved;
+                synchronized (LOCK) { resolved = agentResolveApp(candidate); }
+                if (resolved.isEmpty()) {
+                    String domain = agentDomain(t);
+                    if (domain != null && candidate.length() <= domain.length() + 2) {
+                        // A domain was meant, not an app.
+                        boolean[] siteChanged = new boolean[1];
+                        reply.append(agentSiteReply(domain, block, t, uz, siteChanged));
+                        changed = siteChanged[0];
+                    } else {
+                        reply.append(agentT(uz,
+                            "I could not find the app \"" + candidate + "\". Write its name as the phone shows it, for example: Telegram.",
+                            "Ilovani topa olmadim: \"" + candidate + "\". Nomini telefondagi ko'rinishda yozing, masalan: Telegram."));
+                    }
+                    break;
+                }
+                synchronized (LOCK) {
+                    int updated = 0;
+                    for (Map<String, Object> device : agentScope(t)) {
+                        String platform = agentPlatformKey(device);
+                        if (platform.equals("ios")) continue;
+                        Set<String> keys = resolved.getOrDefault(platform, Set.of());
+                        if (keys.isEmpty()) continue;
+                        List<String> apps = strings(device.get("blockedApps"));
+                        List<String> next = new ArrayList<>(apps);
+                        if (block) {
+                            for (String k : keys) if (!next.contains(k) && !isEssentialApp(str(device, "platform"), k)) next.add(k);
+                        } else {
+                            next.removeAll(keys);
+                        }
+                        if (applyApps(device, next, actor())) { markChanged(device); updated++; }
+                    }
+                    if (updated > 0) save();
+                    changed = updated > 0;
+                    String what = candidate;
+                    reply.append(agentT(uz,
+                        block ? "Blocked " + what + " on " + updated + " device(s).\n" : "Allowed " + what + " on " + updated + " device(s).\n",
+                        block ? what + " " + updated + " ta qurilmada bloklandi.\n" : what + "ga " + updated + " ta qurilmada ruxsat berildi.\n"));
+                    if (updated == 0) reply.append(agentT(uz, "Nothing changed: it was already in that state.", "Hech narsa o'zgarmadi: allaqachon shu holatda edi."));
+                }
+            }
+            case BLOCK_SITE, UNBLOCK_SITE -> {
+                boolean block = intent == AgentIntent.BLOCK_SITE;
+                String domain = agentDomain(t);
+                if (domain == null) {
+                    reply.append(agentT(uz, "Write the site address, for example: youtube.com.", "Sayt manzilini yozing, masalan: youtube.com."));
+                } else {
+                    boolean[] siteChanged = new boolean[1];
+                    reply.append(agentSiteReply(domain, block, t, uz, siteChanged));
+                    changed = siteChanged[0];
+                }
+            }
+            default -> reply.append(agentT(uz,
+                "I did not understand that. " + agentHelp(uz),
+                "Tushunmadim. " + agentHelp(uz)));
+        }
+        Map<String, Object> out = ok();
+        out.put("intent", intent.name());
+        out.put("changed", changed);
+        out.put("text", reply.toString().trim());
+        sendJson(ex, 200, out);
+    }
+
+    /** Blocks or allows one site on the devices the command names (all when it names none). Call without LOCK. */
+    static String agentSiteReply(String domain, boolean block, String t, boolean uz, boolean[] changedOut) {
+        String site = domain.startsWith("www.") ? domain.substring(4) : domain;
+        int updated = 0;
+        synchronized (LOCK) {
+            for (Map<String, Object> device : agentScope(t)) {
+                List<String> sites = strings(device.get("blockedSites"));
+                List<String> next = new ArrayList<>(sites);
+                boolean had = next.contains(site);
+                if (block && !had) next.add(site);
+                if (!block && had) next.remove(site);
+                if (applySites(device, next, actor())) { markChanged(device); updated++; }
+            }
+            if (updated > 0) save();
+        }
+        if (changedOut != null && changedOut.length > 0) changedOut[0] = updated > 0;
+        return (block
+            ? agentT(uz, "Blocked site " + site + " on " + updated + " device(s).", site + " sayti " + updated + " ta qurilmada bloklandi.")
+            : agentT(uz, "Allowed site " + site + " on " + updated + " device(s).", site + " saytiga " + updated + " ta qurilmada ruxsat berildi."))
+            + (updated == 0 ? " " + agentT(uz, "Nothing changed.", "Hech narsa o'zgarmadi.") : "");
     }
 
     /** Adds and/or removes websites on the chosen devices, or on all of them. */
