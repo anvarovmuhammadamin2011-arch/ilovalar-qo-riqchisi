@@ -5972,12 +5972,21 @@ public class CurboxAdmin {
 
     /** No sniffing, no framing, no referrer, and only this server as a source of content. */
     static void securityHeaders(HttpExchange ex) {
+        securityHeaders(ex, SECURE_COOKIES);
+    }
+
+    /**
+     * A browser only trusts Strict-Transport-Security over https, so the internet server sends
+     * it and the school computer on plain WiFi does not: there is no https there to keep.
+     */
+    static void securityHeaders(HttpExchange ex, boolean https) {
         ex.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
         ex.getResponseHeaders().set("X-Frame-Options", "DENY");
         ex.getResponseHeaders().set("Referrer-Policy", "no-referrer");
         ex.getResponseHeaders().set("Content-Security-Policy",
             "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
                 + "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+        if (https) ex.getResponseHeaders().set("Strict-Transport-Security", "max-age=31536000");
     }
 
     static void sendJson(HttpExchange ex, int status, Object body) throws IOException {

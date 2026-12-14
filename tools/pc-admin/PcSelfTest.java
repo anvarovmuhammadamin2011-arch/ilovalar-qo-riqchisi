@@ -1,3 +1,8 @@
+import com.sun.net.httpserver.HttpServer;
+
+import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.URI;
 import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Collections;
@@ -28,6 +33,8 @@ final class PcSelfTest {
         agent();
         for (String problem : IosDns.selfTest()) check(problem, false);
         check("iPhone DNS and profile", IosDns.selfTest().isEmpty());
+        securityHeaders();
+        loginLockout();
         System.out.println(passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
     }
@@ -327,6 +334,61 @@ final class PcSelfTest {
         check("agent chat request carries model and tools", request.contains(CurboxAdmin.OPENROUTER_MODEL)
             && request.contains("\"tool_choice\":\"auto\"") && request.contains("salom"));
         check("agent model is set", !CurboxAdmin.OPENROUTER_MODEL.isEmpty());
+    }
+
+    /**
+     * The headers every answer carries, over a real server on this computer, so a change in
+     * securityHeaders is caught here instead of by a scan of the school computer.
+     */
+    static void securityHeaders() {
+        HttpServer server = null;
+        try {
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/lan", ex -> {
+                CurboxAdmin.securityHeaders(ex, false);
+                ex.sendResponseHeaders(204, -1);
+                ex.close();
+            });
+            server.createContext("/web", ex -> {
+                CurboxAdmin.securityHeaders(ex, true);
+                ex.sendResponseHeaders(204, -1);
+                ex.close();
+            });
+            server.start();
+            int port = server.getAddress().getPort();
+
+            HttpURLConnection lan = (HttpURLConnection) URI.create("http://127.0.0.1:" + port + "/lan").toURL().openConnection();
+            check("security: no type sniffing", "nosniff".equals(lan.getHeaderField("X-Content-Type-Options")));
+            check("security: no framing", "DENY".equals(lan.getHeaderField("X-Frame-Options")));
+            check("security: no referrer", "no-referrer".equals(lan.getHeaderField("Referrer-Policy")));
+            check("security: content policy", String.valueOf(lan.getHeaderField("Content-Security-Policy"))
+                .contains("frame-ancestors 'none'"));
+            check("security: no HSTS on plain WiFi", lan.getHeaderField("Strict-Transport-Security") == null);
+            check("security: no X-Powered-By", lan.getHeaderField("X-Powered-By") == null);
+            lan.disconnect();
+
+            HttpURLConnection web = (HttpURLConnection) URI.create("http://127.0.0.1:" + port + "/web").toURL().openConnection();
+            check("security: HSTS behind https", String.valueOf(web.getHeaderField("Strict-Transport-Security"))
+                .startsWith("max-age="));
+            web.disconnect();
+        } catch (Exception e) {
+            check("security headers server: " + e, false);
+        } finally {
+            if (server != null) server.stop(0);
+        }
+    }
+
+    /** Wrong passwords lock the login, so nobody can guess at network speed. */
+    static void loginLockout() {
+        String key = "selftest:lockout";
+        CurboxAdmin.clearFailures(key);
+        for (int i = 1; i < CurboxAdmin.MAX_LOGIN_FAILURES; i++) CurboxAdmin.recordFailure(key);
+        check("wrong logins stay open under the limit", CurboxAdmin.lockedSeconds(key) == 0);
+        CurboxAdmin.recordFailure(key);
+        check("the fifth wrong login locks", CurboxAdmin.lockedSeconds(key) > 0);
+        check("the locked answer says 429 and how long", ((Number) CurboxAdmin.lockedError(300).get("retryAfter")).longValue() == 300);
+        CurboxAdmin.clearFailures(key);
+        check("a good login clears the lock", CurboxAdmin.lockedSeconds(key) == 0);
     }
 
     static Map<String, Object> schedule(List<Integer> days, String start, String end) {

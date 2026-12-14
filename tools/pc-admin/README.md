@@ -242,6 +242,32 @@ removed in the panel keeps resolving names, unfiltered, until its profile is del
 - API: `POST /api/device/login`, `POST /api/device/sync` (header `X-Device-Token`)
   for phones; `/api/admin/*` for the page, behind the admin login.
 
+## Security
+
+What the server already does, so a scan report can be read against it:
+
+- Every `/api/admin/*` route except `state`, `login` and `logout` calls `requireAdmin` and
+  answers `401 {"error":"login_required"}` without a session. `state` says only
+  `{"loggedIn":false}`.
+- A login locks after 5 wrong tries and answers `429` with `retryAfter`
+  (`CURBOX_LOCKOUT_SEC`, 300 s; the release code uses `CURBOX_RELEASE_LOCKOUT_SEC`).
+  This covers `/api/admin/login`, `/api/device/login` and `/api/device/release`.
+- Sessions are 24 random bytes kept in memory. There is no JWT, so a token cannot be
+  forged or replayed after a restart. The cookie is `HttpOnly; SameSite=Strict`, plus
+  `Secure` in internet mode.
+- Passwords and the release code are PBKDF2-HMAC-SHA256, 210 000 rounds.
+- Every answer carries `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` and
+  a content security policy. Internet mode adds `Strict-Transport-Security`; plain WiFi
+  does not, since a browser ignores it over http.
+- Errors are short codes such as `{"error":"server_error"}`. A stack trace goes to the
+  console log only.
+- `admin.html`, `user.html` and `agent.html` never use `innerHTML`, `eval` or
+  `document.write`: server data goes in with `textContent`, so a device name cannot
+  inject script.
+- There is no SQL: the data is one JSON file, so injection findings do not apply.
+- `PcSelfTest` checks the headers and the lockout, so `java -cp build/classes PcSelfTest`
+  fails if a change weakens either one.
+
 ## Usage and reports
 
 - Phones add `"usage": [{"date","totalMs","apps":[{"p","ms"}]}]` for today and
