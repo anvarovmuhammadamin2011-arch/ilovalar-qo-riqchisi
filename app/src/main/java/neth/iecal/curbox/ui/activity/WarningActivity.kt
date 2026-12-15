@@ -1185,12 +1185,9 @@ open class WarningActivity : AppCompatActivity() {
     }
 
     private fun showUninstallCode(view: ActivityAdminBlockBinding) {
-        // Opened from a locked Settings screen (MBSI's permissions, factory reset): the right code
-        // opens Settings for a while and MBSI stays.
-        val forSettings = intent.getBooleanExtra("code_for_settings", false)
-        view.tvTitle.setText(if (forSettings) R.string.settings_code_title else R.string.uninstall_code_title)
-        view.tvMessage.setText(if (forSettings) R.string.settings_code_message else R.string.uninstall_code_message)
-        if (forSettings) view.btnRemove.setText(R.string.settings_code_button)
+        // The six digit code is the only way to release MBSI. It never opens Settings.
+        view.tvTitle.setText(R.string.uninstall_code_title)
+        view.tvMessage.setText(R.string.uninstall_code_message)
         view.targetRow.visibility = View.GONE
         view.btnDetails.visibility = View.GONE
         view.codeBox.visibility = View.VISIBLE
@@ -1284,12 +1281,6 @@ open class WarningActivity : AppCompatActivity() {
                 return@launch
             }
             prefs.edit().clear().apply()
-            if (intent.getBooleanExtra("code_for_settings", false)) {
-                neth.iecal.curbox.utils.ProtectionLock.openWindow(this@WarningActivity)
-                Toast.makeText(this@WarningActivity, R.string.settings_code_done, Toast.LENGTH_LONG).show()
-                goHome()
-                return@launch
-            }
             releaseForUninstall(code, settings.adminLinkConfig)
         }
     }
@@ -1305,7 +1296,6 @@ open class WarningActivity : AppCompatActivity() {
                 }
             }
         }
-        neth.iecal.curbox.utils.ProtectionLock.clear(this)
         val store = DataStoreManager(this)
         store.updateAntiUninstallConfig { it.copy(isEnabled = false, adminManaged = false, passwordHash = "", unlockRequestedAtMs = 0L) }
         store.updateAdminLinkConfig { neth.iecal.curbox.data.models.AdminLinkConfig() }
@@ -1323,8 +1313,10 @@ open class WarningActivity : AppCompatActivity() {
             object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
                     if (isFinishing || isDestroyed) return
+                    // The code is the release. Curbox never opens or confirms the uninstall
+                    // question itself; the user removes it from Settings if they want to.
                     Toast.makeText(this@WarningActivity, R.string.uninstall_code_done, Toast.LENGTH_LONG).show()
-                    lifecycleScope.launch { openSystemUninstall() }
+                    goHome()
                 }
             },
             null,
@@ -1332,12 +1324,6 @@ open class WarningActivity : AppCompatActivity() {
             null,
             null
         )
-    }
-
-    /** After the right code: Android's own "Uninstall this app?" question for MBSI. */
-    private suspend fun openSystemUninstall() {
-        neth.iecal.curbox.utils.SelfUninstall.start(this)
-        finish()
     }
 
     private fun goHome() {

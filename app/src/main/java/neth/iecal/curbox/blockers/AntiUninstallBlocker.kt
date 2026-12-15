@@ -24,19 +24,16 @@ import neth.iecal.curbox.CrashLogger
 import neth.iecal.curbox.R
 import neth.iecal.curbox.blockers.uihider.NodeFinder
 import neth.iecal.curbox.data.models.AntiUninstallConfig
-import neth.iecal.curbox.data.models.AntiUninstallMode
 import neth.iecal.curbox.services.AppBlockerService
 import neth.iecal.curbox.services.BaseBlockingService
 import neth.iecal.curbox.utils.AntiUninstallManager
-import neth.iecal.curbox.utils.ServiceProtectionManager
 import java.util.Locale
 
 
 /**
  * Keeps Curbox installed and running by bouncing the user away from the screens that could undo
- * protection while it is locked: the device admin deactivation screen and the accessibility service
- * disable screens. When a timed or cooldown unlock finishes, the admin is removed so the user can
- * leave freely.
+ * protection while it is locked: the device admin deactivation screen, the accessibility service
+ * disable screens, App info and its permission screens. Only the six digit code releases it.
  */
 class AntiUninstallBlocker : BaseBlocker() {
 
@@ -92,8 +89,6 @@ class AntiUninstallBlocker : BaseBlocker() {
             "google play", "play market", "app info", "about this app", "search", "поиск",
             "cancel", "отмен", "bekor", "pending", "ожидание", "kutilmoqda", "%", "verified", "проверено"
         )
-        // The confirm button of Android's uninstall question.
-        private val CONFIRM_WORDS = listOf("OK", "Uninstall", "Удалить", "O'chirish", "Oʻchirish", "O‘chirish")
         // Factory reset, on its menu entry and its own screen, in English, Russian and Uzbek.
         private val RESET_WORDS = listOf(
             "factory data reset", "factory reset", "erase all data", "reset to factory",
@@ -104,7 +99,6 @@ class AntiUninstallBlocker : BaseBlocker() {
         private const val FRONT_OTHER = 0
         private const val FRONT_PERMISSIONS = 1
         private const val FRONT_RESET = 2
-        private const val GRANTED_CHECK_INTERVAL_MS = 5000L
         // Where an app's permissions can be turned off: the permission controller and phone makers' security apps.
         private val PERMISSION_PACKAGES = setOf(
             "com.google.android.permissioncontroller", "com.android.permissioncontroller",
@@ -130,7 +124,6 @@ class AntiUninstallBlocker : BaseBlocker() {
     private var lastUninstallScan = 0L
     private var lastCodeScreen = 0L
     private var lastPermissionScan = 0L
-    private var lastGrantedCheck = 0L
     private var lastResetScan = 0L
     private lateinit var service: AppBlockerService
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -158,7 +151,6 @@ class AntiUninstallBlocker : BaseBlocker() {
                 // (and Android's device admin activation screen) is never stopped.
                 adminCodeRequired = it.adminLinkConfig.isLinked()
                 linkConfig = it.adminLinkConfig
-                if (adminCodeRequired) neth.iecal.curbox.utils.ProtectionLock.lock(service)
             }
         }
     }
@@ -190,6 +182,7 @@ class AntiUninstallBlocker : BaseBlocker() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.getBooleanExtra(EXTRA_UNLOCKED, false) == true) {
                 adminCodeRequired = false
+                linkConfig = null
                 config = config.copy(
                     isEnabled = false,
                     adminManaged = false,
@@ -215,13 +208,7 @@ class AntiUninstallBlocker : BaseBlocker() {
 
     fun doAntiUninstallCheck(event: AccessibilityEvent?) {
         event ?: return
-        // Removal was allowed (right code, or the admin removed this phone): confirm Android's
-        // "Uninstall MBSI?" question instead of bouncing from it.
         val eventPkg = event.packageName?.toString().orEmpty()
-        if (eventPkg.endsWith("packageinstaller") && neth.iecal.curbox.utils.SelfUninstall.isPending(service)) {
-            confirmOwnUninstall(event)
-            return
-        }
         // "Ask admin": an Install button is stopped and the admin is asked.
         if (linkConfig?.installGuarded() == true && eventPkg != service.packageName) {
             val label = installAttempt(event, eventPkg)
@@ -234,40 +221,31 @@ class AntiUninstallBlocker : BaseBlocker() {
         val managed = adminCodeRequired
         if (!current.isEnabled && !managed) return
 
-        // A finished timed or cooldown unlock lifts protection for good.
-        if (current.isEnabled && AntiUninstallManager.isUnlockComplete(current)) {
-            finishUnlock()
-            return
-        }
-
         val pkg = event.packageName?.toString().orEmpty()
         if (pkg == service.packageName) return
-        val passwordProtected = managed || (current.isEnabled && current.mode == AntiUninstallMode.PASSWORD)
-        // A phone linked to an admin is guarded against uninstalling from the moment it is linked:
-        // setup never taps Uninstall, Force stop or Clear data. Its App info and permission
-        // screens are closed too (isArmed); a password set on the phone itself starts once every
-        // permission is granted. Setup only needs Android's activation screens, never these.
-        if (passwordProtected && (managed || isArmed())) {
+        // Any protection that is on is released only by the six digit code.
+        val passwordProtected = managed || current.isEnabled
+        // A phone with protection on is guarded against uninstalling from the moment it is
+        // linked or the user turns the password on. Its App info and permission screens are
+        // closed too: only the six digit code opens them, and it releases protection instead.
+        if (passwordProtected) {
             // Tapping Uninstall, Force stop or Clear data for Curbox, or the system uninstall question.
             if (isDangerClick(event, pkg) || isUninstallDialog(event, pkg)) {
                 if (managed) neth.iecal.curbox.utils.AdminAlert.send(service, neth.iecal.curbox.utils.AdminAlert.UNINSTALL_BLOCKED)
                 bounce()
                 return
             }
-            // A managed phone: MBSI's App info and permission screens are closed, until the
-            // admin's code opens Settings for a while.
-            if (managed && isArmed() && !neth.iecal.curbox.utils.ProtectionLock.isWindowOpen(service) &&
-                (clickOpensCurbox(event, pkg) || isOwnPermissionScreen(event, pkg))
-            ) {
+            // MBSI's App info and permission screens are closed.
+            if (clickOpensCurbox(event, pkg) || isOwnPermissionScreen(event, pkg)) {
                 neth.iecal.curbox.utils.AdminAlert.send(service, neth.iecal.curbox.utils.AdminAlert.PERMISSIONS_BLOCKED)
-                bounce(forSettings = true)
+                bounce()
                 return
             }
         }
-        // A factory reset would wipe MBSI with the rest of the phone: closed on a linked phone.
-        if (managed && isResetScreen(event, pkg) && !neth.iecal.curbox.utils.ProtectionLock.isWindowOpen(service)) {
+        // A factory reset would wipe MBSI with the rest of the phone: closed while protected.
+        if (passwordProtected && isResetScreen(event, pkg)) {
             neth.iecal.curbox.utils.AdminAlert.send(service, neth.iecal.curbox.utils.AdminAlert.RESET_BLOCKED)
-            bounce(forSettings = true)
+            bounce()
             return
         }
 
@@ -276,8 +254,9 @@ class AntiUninstallBlocker : BaseBlocker() {
         val inSettings = pkg == SETTINGS_PACKAGE
         if (!onAdminScreen && !inSettings) return
         val adminActive = AntiUninstallManager.isAdminActive(service)
-        // Without device admin, a managed phone still guards its accessibility service.
-        if (!adminActive && !managed) return
+        // Without device admin, a phone with protection on still guards its accessibility
+        // service, so the blocker cannot be switched off from Settings.
+        if (!adminActive && !passwordProtected) return
 
         if (onAdminScreen) {
             // The same screen also turns device admin on during setup; only guard turning it off.
@@ -320,7 +299,7 @@ class AntiUninstallBlocker : BaseBlocker() {
             }
             // On a linked phone, a list that shows MBSI's service ("MBSI himoyasi", with its On
             // switch) is closed too, not only a tap on it.
-            if (managed && isArmed() && hasAnyText(root, listOf(serviceLabel))) {
+            if (managed && hasAnyText(root, listOf(serviceLabel))) {
                 bounce()
                 return
             }
@@ -338,35 +317,14 @@ class AntiUninstallBlocker : BaseBlocker() {
     }
 
     /**
-     * Sends the user home and asks for the admin's code. [forSettings]: the right code opens
-     * Settings for a while (ProtectionLock), instead of releasing MBSI for removal.
+     * Sends the user home and asks for the six digit code. The code is the only release;
+     * it never opens Settings for a while.
      */
-    private fun bounce(forSettings: Boolean = false) {
+    private fun bounce() {
         service.pressBack()
         service.pressHome()
-        val needsCode = config.adminManaged || adminCodeRequired ||
-            (config.isEnabled && config.mode == AntiUninstallMode.PASSWORD)
-        if (needsCode) askForAdminCode(forSettings)
-    }
-
-    /**
-     * True once protection should act. A linked phone locks the moment its service sees the link
-     * (setupBlocker), before any other permission was granted. A phone with its own password
-     * locks once every permission was granted. That is remembered (ProtectionLock), so turning
-     * one permission off later does not lift it. Rechecked at most every few seconds until then.
-     */
-    private fun isArmed(): Boolean {
-        if (neth.iecal.curbox.utils.ProtectionLock.isLocked(service)) return true
-        if (adminCodeRequired) {
-            neth.iecal.curbox.utils.ProtectionLock.lock(service)
-            return true
-        }
-        val now = SystemClock.uptimeMillis()
-        if (lastGrantedCheck != 0L && now - lastGrantedCheck < GRANTED_CHECK_INTERVAL_MS) return false
-        lastGrantedCheck = now
-        if (!neth.iecal.curbox.utils.ProtectionLock.allGranted(service)) return false
-        neth.iecal.curbox.utils.ProtectionLock.lock(service)
-        return true
+        val needsCode = config.adminManaged || adminCodeRequired || config.isEnabled
+        if (needsCode) askForAdminCode()
     }
 
     /** A tap, in Settings or a permission app, on a row that opens MBSI's own page. */
@@ -619,34 +577,6 @@ class AntiUninstallBlocker : BaseBlocker() {
         }, 120L)
     }
 
-    /** Taps OK on Android's uninstall question, only when the question names MBSI. */
-    private fun confirmOwnUninstall(event: AccessibilityEvent) {
-        val type = event.eventType
-        if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-        ) return
-        val now = SystemClock.uptimeMillis()
-        if (now - lastUninstallScan < UNINSTALL_SCAN_INTERVAL_MS) return
-        lastUninstallScan = now
-        val root = foreignRoot() ?: return
-        try {
-            if (!hasCurboxLabel(root) || !hasAnyText(root, UNINSTALL_WORDS)) return
-            val byId = root.findAccessibilityNodeInfosByViewId("android:id/button1")
-            val button = byId?.firstOrNull { it.isEnabled && it.isClickable }
-                ?: CONFIRM_WORDS.firstNotNullOfOrNull { word ->
-                    root.findAccessibilityNodeInfosByText(word)?.firstOrNull { node ->
-                        node.isClickable && node.isEnabled &&
-                            node.text?.toString()?.trim()?.equals(word, ignoreCase = true) == true
-                    }
-                }
-            if (button?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) {
-                neth.iecal.curbox.utils.SelfUninstall.clear(service)
-            }
-        } finally {
-            NodeFinder.recycle(root)
-        }
-    }
-
     /**
      * The window in front, unless it is MBSI's own (its code screen names MBSI and its
      * permissions): an event from Settings can arrive after the code screen opened over it.
@@ -696,9 +626,8 @@ class AntiUninstallBlocker : BaseBlocker() {
 
     /**
      * Curbox's own App info or permission screens (overlay, notifications, battery, usage access,
-     * force stop) in Settings or a permission app. On a linked phone they are closed from the
-     * moment of linking; setup needs only Android's activation screens. The admin's code opens
-     * these screens for a while, so an optional permission can still be granted with the code.
+     * force stop) in Settings or a permission app. They are closed while protection is on: the
+     * six digit code releases protection and is the only way to open them.
      */
     private fun isOwnPermissionScreen(event: AccessibilityEvent, pkg: String): Boolean {
         val type = event.eventType
@@ -726,15 +655,15 @@ class AntiUninstallBlocker : BaseBlocker() {
         mainHandler.postDelayed({
             recheckPending = false
             try {
-                if (!adminCodeRequired || neth.iecal.curbox.utils.ProtectionLock.isWindowOpen(service)) return@postDelayed
+                if (!adminCodeRequired && !config.isEnabled) return@postDelayed
                 when (frontScreen()) {
                     FRONT_RESET -> {
                         neth.iecal.curbox.utils.AdminAlert.send(service, neth.iecal.curbox.utils.AdminAlert.RESET_BLOCKED)
-                        bounce(forSettings = true)
+                        bounce()
                     }
-                    FRONT_PERMISSIONS -> if (isArmed()) {
+                    FRONT_PERMISSIONS -> {
                         neth.iecal.curbox.utils.AdminAlert.send(service, neth.iecal.curbox.utils.AdminAlert.PERMISSIONS_BLOCKED)
-                        bounce(forSettings = true)
+                        bounce()
                     }
                 }
             } catch (e: Exception) {
@@ -779,10 +708,9 @@ class AntiUninstallBlocker : BaseBlocker() {
     }
 
     /**
-     * Opens the code screen; after the right code, Curbox can be removed like any app, or with
-     * [forSettings], Settings opens for a while and Curbox stays.
+     * Opens the code screen. After the right code, Curbox can be removed like any app.
      */
-    private fun askForAdminCode(forSettings: Boolean = false) {
+    private fun askForAdminCode() {
         val now = SystemClock.uptimeMillis()
         // One tap gives several events (the tap, the screen that opens, its redraws), each sending
         // the user home. The first opens a fresh code screen; later ones only bring it back to the
@@ -795,7 +723,6 @@ class AntiUninstallBlocker : BaseBlocker() {
             .addFlags(flags)
             .putExtra("mode", neth.iecal.curbox.Constants.WARNING_SCREEN_MODE_ADMIN_BLOCK)
             .putExtra("admin_kind", "uninstall")
-            .putExtra("code_for_settings", forSettings)
         mainHandler.postDelayed({
             try {
                 service.startActivity(intent)
@@ -874,20 +801,6 @@ class AntiUninstallBlocker : BaseBlocker() {
         for (i in 0..<node.getChildCount()) {
             val childNode = node.getChild(i)
             traverseNodesForKeywords(childNode)
-        }
-    }
-
-    private fun finishUnlock() {
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                service.dataStoreManager.updateAntiUninstallConfig {
-                    it.copy(isEnabled = false, unlockRequestedAtMs = 0L)
-                }
-                ServiceProtectionManager.removeDeviceAdmin(service)
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                CrashLogger(service).logNonFatalError(e)
-            }
         }
     }
 }

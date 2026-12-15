@@ -1,0 +1,4 @@
+IMPROVEMENTS:
+ Only the six digit code can turn off protection now. Uninstall, force stop, permission screens and factory reset stay blocked while it is on.
+ Phones set up as device owner also lock MBSI's permissions, so they cannot be changed from Settings.
+ MBSI now builds against Android 16, so it works on the newest Android phones.

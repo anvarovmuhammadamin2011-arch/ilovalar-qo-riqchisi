@@ -732,13 +732,14 @@
     <!-- Tamper protection -->
     <string name="anti_uninstall_title">Tamper protection</string>
     <string name="anti_uninstall_card_subtitle">Make it harder to remove MBSI</string>
-    <string name="anti_uninstall_subtitle">When this is on, MBSI cannot be uninstalled until you turn it off the way you chose. Think of it like a seatbelt for your willpower.</string>
+    <string name="anti_uninstall_subtitle">When this is on, MBSI cannot be uninstalled and its permissions cannot be changed until you type your 6 digit app code. Think of it like a seatbelt for your willpower.</string>
     <string name="anti_uninstall_limits_warning">This does not make it impossible to uninstall MBSI. It only makes uninstalling more difficult.</string>
     <string name="anti_uninstall_disable_warning">MBSI keeps itself installed to protect your focus. Turn off tamper protection inside the app first.</string>
-    <string name="anti_uninstall_setup_again">Something went wrong. Please choose your unlock method again.</string>
+    <string name="anti_uninstall_setup_again">Something went wrong. Please set your app code again.</string>
     <string name="anti_uninstall_admin_explanation">MBSI uses this to stop itself from being uninstalled while protection is on.</string>
     <string name="anti_uninstall_admin_needed">This permission is required to keep MBSI installed.</string>
-    <string name="anti_uninstall_help_popup">When this is on, MBSI cannot be uninstalled and its services cannot be switched off until you turn it off using the method you picked: a password, a wait of a few days, or a one day cooldown you can stop anytime.</string>
+    <string name="anti_uninstall_permissions_needed">First turn on all the permissions MBSI asks for. Then turn protection on. After that, only your 6 digit code can change them.</string>
+    <string name="anti_uninstall_help_popup">When this is on, MBSI cannot be uninstalled and its permissions cannot be changed. Only your 6 digit app code turns it off. Keep that code safe.</string>
 
     <string name="anti_uninstall_status_off_title">Protection is off</string>
     <string name="anti_uninstall_status_off_body">MBSI can be uninstalled right now.</string>
@@ -1384,9 +1385,10 @@
     <string name="protection_release_need_six">Type all six digits.</string>
     <string name="protection_release_wrong">That code is not right. Tries left: %1$d.</string>
     <string name="protection_release_locked">Too many wrong tries. Wait %1$d minutes and try again.</string>
-    <string name="protection_release_no_code">Your admin has not set a release code yet. Ask them to remove this phone in the admin panel.</string>
+    <string name="protection_release_no_code">Your admin has not set a release code yet. Ask them to set one before this phone can be released.</string>
     <string name="protection_release_pending">Waiting for your admin\'s server. Nothing has changed yet. Check that the internet is on and try again.</string>
     <string name="protection_release_failed">Could not release this phone. Try again.</string>
+    <string name="protection_release_removed">This phone is no longer in the admin panel. Enter the 6 digit code on the phone to release it.</string>
     <string name="protection_release_done_title">This phone is released</string>
     <string name="protection_release_done_body">Your admin no longer manages this phone. The app and website blocks from your admin are lifted.</string>
     <string name="protection_release_done_owner">MBSI is no longer the device owner, so you can uninstall it like any other app.</string>
@@ -1495,13 +1497,9 @@
     <string name="protection_setup_fix">Turn them on</string>
     <string name="protection_setup_continue_anyway">Continue anyway</string>
     <string name="uninstall_code_title">Remove MBSI</string>
-    <string name="uninstall_code_message">This phone is managed by your admin. To remove or turn off MBSI, type the six digit code from your admin.</string>
+    <string name="uninstall_code_message">MBSI is protected. To remove it or turn protection off, type the 6 digit code. On an admin managed phone, use the code from your admin.</string>
     <string name="uninstall_code_button">Unlock removal</string>
-    <string name="uninstall_code_done">Done. Tap OK to remove MBSI.</string>
-    <string name="settings_code_title">Protected settings</string>
-    <string name="settings_code_message">MBSI\'s permissions and factory reset are locked by your admin. To open them for 10 minutes, type the six digit code from your admin.</string>
-    <string name="settings_code_button">Open for 10 minutes</string>
-    <string name="settings_code_done">Settings are open for 10 minutes.</string>
+    <string name="uninstall_code_done">Protection is off. You can remove MBSI from Settings if you want.</string>
     <string name="protection_grant_all">Give permission to manage</string>
     <string name="protection_grant_all_title">Permission to manage this phone</string>
     <string name="protection_grant_all_body">So your admin can manage this phone, MBSI needs only two things:\n\n• uninstall protection with your admin\'s six digit code\n• the MBSI service (Accessibility)\n\nAndroid asks for each one on its own screen. MBSI opens them one after another. Turn each one on, then come back.</string>

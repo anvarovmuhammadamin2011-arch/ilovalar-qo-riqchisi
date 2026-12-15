@@ -7,10 +7,10 @@ enum class AntiUninstallMode {
     /** Protection lifts the moment the correct password is entered. */
     PASSWORD,
 
-    /** Protection lifts on its own after a fixed number of days. */
+    /** Kept so older stored settings still load. It no longer lifts protection. */
     TIMED,
 
-    /** Protection lifts one day after the user asks, and the request can be taken back anytime. */
+    /** Kept so older stored settings still load. It no longer lifts protection. */
     COOLDOWN
 }
 
@@ -21,13 +21,10 @@ data class AntiUninstallConfig(
     /** SHA-256 hash of the password. Only used in [AntiUninstallMode.PASSWORD]. */
     val passwordHash: String = "",
 
-    /** How many days to wait before protection lifts. Only used in [AntiUninstallMode.TIMED]. */
+    /** Kept so older stored settings still load. Only [AntiUninstallMode.PASSWORD] is used. */
     val timedUnlockDays: Int = 7,
 
-    /**
-     * Real time millis when the user asked to turn protection off.
-     * 0 means no request is pending. Used by [AntiUninstallMode.TIMED] and [AntiUninstallMode.COOLDOWN].
-     */
+    /** Kept so older stored settings still load. Only [AntiUninstallMode.PASSWORD] is used. */
     val unlockRequestedAtMs: Long = 0L,
 
     /**

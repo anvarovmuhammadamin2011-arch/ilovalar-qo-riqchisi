@@ -145,7 +145,7 @@ object ServiceProtectionManager {
 
         val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         if (dpm.isDeviceOwnerApp(context.packageName)) {
-            dpm.clearDeviceOwnerApp(context.packageName)
+            DeviceOwnerHelper.releaseManagement(context)
         } else {
             AntiUninstallManager.removeProtection(context)
         }

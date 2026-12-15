@@ -623,10 +623,14 @@ class ProtectionActivity : AppCompatActivity(), FixedBrandColors {
                     val json = runCatching { JSONObject(response?.body.orEmpty()) }.getOrNull()
                     binding.tvReleaseState.visibility = View.GONE
                     when (response?.code) {
-                        // 401: the admin already removed this phone, which is a release too.
-                        200, 401 -> {
+                        200 -> {
                             dialog.dismiss()
                             onReleased()
+                        }
+                        401 -> {
+                            // The admin removed this phone, but that is not a release: the six
+                            // digit code on the phone is still the only way out.
+                            view.layoutCode.error = getString(R.string.protection_release_removed)
                         }
                         403 -> {
                             view.inputCode.text?.clear()
@@ -658,7 +662,6 @@ class ProtectionActivity : AppCompatActivity(), FixedBrandColors {
             withContext(Dispatchers.IO) { DeviceOwnerHelper.releaseManagement(this@ProtectionActivity) }
             val token = config.deviceToken
             dataStore.updateAdminLinkConfig { if (it.deviceToken == token) AdminLinkConfig() else it }
-            neth.iecal.curbox.utils.ProtectionLock.clear(this@ProtectionActivity)
             if (antiUninstall.adminManaged) {
                 dataStore.updateAntiUninstallConfig {
                     it.copy(isEnabled = false, adminManaged = false, passwordHash = "", unlockRequestedAtMs = 0L)

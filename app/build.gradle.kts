@@ -53,7 +53,7 @@ val releaseSigning: Properties? = run {
 
 android {
     namespace = "neth.iecal.curbox"
-    compileSdk = 35
+    compileSdk = 36
     flavorDimensions += "version"
 
     lint {
@@ -89,8 +89,8 @@ android {
         applicationId = "neth.iecal.curbox"
         minSdk = 26
         targetSdk = 36
-        versionCode = 14
-        versionName = "14"
+        versionCode = 15
+        versionName = "15"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resValue("string", "app_name", "MBSI nazoratchi")
 

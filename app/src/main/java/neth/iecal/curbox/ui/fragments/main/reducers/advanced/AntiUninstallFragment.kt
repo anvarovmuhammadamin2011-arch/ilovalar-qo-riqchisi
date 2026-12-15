@@ -3,8 +3,6 @@ package neth.iecal.curbox.ui.fragments.main.reducers.advanced
 import android.app.admin.DevicePolicyManager
 import android.content.Intent
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.text.InputFilter
 import android.text.InputType
 import android.view.LayoutInflater
@@ -20,9 +18,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.radiobutton.MaterialRadioButton
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.CancellationException
@@ -35,53 +31,27 @@ import neth.iecal.curbox.data.models.AntiUninstallMode
 import neth.iecal.curbox.ui.activity.LoginActivity
 import neth.iecal.curbox.utils.AntiUninstallManager
 import neth.iecal.curbox.utils.DataStoreManager
+import neth.iecal.curbox.utils.DeviceOwnerHelper
+import neth.iecal.curbox.utils.PermissionUtils
 import neth.iecal.curbox.utils.ServiceProtectionManager
 import neth.iecal.curbox.utils.ViewUtils
-import java.util.concurrent.TimeUnit
 
 /**
- * Lets the user switch uninstall protection on with one of three unlock methods and, once it is on,
- * walk back through whichever method they chose. Protection itself is a device admin that the
- * AntiUninstallBlocker guards.
+ * Lets the user switch uninstall protection on. The app's six digit code is the only way to
+ * turn it off again: there is no timer and no cooldown.
  */
 class AntiUninstallFragment : Fragment() {
 
     companion object {
         const val FRAGMENT_ID = "anti_uninstall"
-        private const val KEY_PENDING_MODE = "pending_mode"
-        private const val KEY_PENDING_HASH = "pending_hash"
-        private const val KEY_PENDING_DAYS = "pending_days"
     }
 
     private lateinit var dataStore: DataStoreManager
-
     private lateinit var statusTitle: TextView
     private lateinit var statusBody: TextView
     private lateinit var groupSetup: LinearLayout
     private lateinit var groupProtected: LinearLayout
-    private lateinit var groupUnlocking: LinearLayout
-    private lateinit var radioPassword: MaterialRadioButton
-    private lateinit var radioTimed: MaterialRadioButton
-    private lateinit var radioCooldown: MaterialRadioButton
-    private lateinit var daysInputLayout: TextInputLayout
-    private lateinit var daysInput: TextInputEditText
-    private lateinit var cancelUnlockButton: MaterialButton
-
-    private var selectedMode = AntiUninstallMode.PASSWORD
     private var latestConfig = AntiUninstallConfig()
-
-    private val ticker = Handler(Looper.getMainLooper())
-    private val tickRunnable = object : Runnable {
-        override fun run() {
-            render()
-            ticker.postDelayed(this, 1000)
-        }
-    }
-
-    // Holds the choice made before the device admin prompt, applied once admin is granted.
-    private var pendingMode = AntiUninstallMode.PASSWORD
-    private var pendingHash = ""
-    private var pendingDays = 7
 
     private val adminLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -101,33 +71,13 @@ class AntiUninstallFragment : Fragment() {
         val view = inflater.inflate(R.layout.fragment_anti_uninstall, container, false)
         dataStore = DataStoreManager(requireContext())
 
-        // The system admin prompt can outlive our process, so the pending choice must survive it.
-        savedInstanceState?.let {
-            pendingMode = AntiUninstallMode.valueOf(it.getString(KEY_PENDING_MODE) ?: pendingMode.name)
-            pendingHash = it.getString(KEY_PENDING_HASH) ?: pendingHash
-            pendingDays = it.getInt(KEY_PENDING_DAYS, pendingDays)
-        }
-
         statusTitle = view.findViewById(R.id.text_status_title)
         statusBody = view.findViewById(R.id.text_status_body)
         groupSetup = view.findViewById(R.id.group_setup)
         groupProtected = view.findViewById(R.id.group_protected)
-        groupUnlocking = view.findViewById(R.id.group_unlocking)
-        radioPassword = view.findViewById(R.id.radio_mode_password)
-        radioTimed = view.findViewById(R.id.radio_mode_timed)
-        radioCooldown = view.findViewById(R.id.radio_mode_cooldown)
-        daysInputLayout = view.findViewById(R.id.input_layout_days)
-        daysInput = view.findViewById(R.id.input_days)
-        cancelUnlockButton = view.findViewById(R.id.btn_cancel_unlock)
-
-        view.findViewById<MaterialCardView>(R.id.card_mode_password).setOnClickListener { selectMode(AntiUninstallMode.PASSWORD) }
-        view.findViewById<MaterialCardView>(R.id.card_mode_timed).setOnClickListener { selectMode(AntiUninstallMode.TIMED) }
-        view.findViewById<MaterialCardView>(R.id.card_mode_cooldown).setOnClickListener { selectMode(AntiUninstallMode.COOLDOWN) }
-        selectMode(AntiUninstallMode.PASSWORD)
 
         view.findViewById<MaterialButton>(R.id.btn_enable).setOnClickListener { onEnableClicked() }
         view.findViewById<MaterialButton>(R.id.btn_turn_off).setOnClickListener { onTurnOffClicked() }
-        cancelUnlockButton.setOnClickListener { cancelUnlock() }
 
         view.findViewById<MaterialButton>(R.id.btn_back).setOnClickListener {
             requireActivity().onBackPressedDispatcher.onBackPressed()
@@ -143,13 +93,9 @@ class AntiUninstallFragment : Fragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 dataStore.settings.collect { settings ->
-                    val config = settings.antiUninstallConfig2
-                    // The user may have pulled the device admin from system settings. Keep our flag honest.
-                    if (config.isEnabled && !AntiUninstallManager.isAdminActive(requireContext())) {
-                        dataStore.updateAntiUninstallConfig { it.copy(isEnabled = false, unlockRequestedAtMs = 0L) }
-                        return@collect
-                    }
-                    latestConfig = config
+                    // Protection stays on until the six digit code is typed, even if the device
+                    // admin was pulled from system settings: the app still guards itself.
+                    latestConfig = settings.antiUninstallConfig2
                     render()
                 }
             }
@@ -158,101 +104,31 @@ class AntiUninstallFragment : Fragment() {
         return view
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putString(KEY_PENDING_MODE, pendingMode.name)
-        outState.putString(KEY_PENDING_HASH, pendingHash)
-        outState.putInt(KEY_PENDING_DAYS, pendingDays)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        ticker.post(tickRunnable)
-    }
-
-    override fun onPause() {
-        super.onPause()
-        ticker.removeCallbacks(tickRunnable)
-    }
-
-    private fun selectMode(mode: AntiUninstallMode) {
-        selectedMode = mode
-        radioPassword.isChecked = mode == AntiUninstallMode.PASSWORD
-        radioTimed.isChecked = mode == AntiUninstallMode.TIMED
-        radioCooldown.isChecked = mode == AntiUninstallMode.COOLDOWN
-        daysInputLayout.isVisible = mode == AntiUninstallMode.TIMED
-    }
-
     private fun render() {
-        val config = latestConfig
-        val isProtected = config.isEnabled && AntiUninstallManager.isAdminActive(requireContext())
-
+        val isProtected = latestConfig.isEnabled
+        groupSetup.isVisible = !isProtected
+        groupProtected.isVisible = isProtected
         if (!isProtected) {
-            groupSetup.isVisible = true
-            groupProtected.isVisible = false
-            groupUnlocking.isVisible = false
             statusTitle.text = getString(R.string.anti_uninstall_status_off_title)
             statusBody.text = getString(R.string.anti_uninstall_status_off_body)
             return
         }
-
-        val completesAt = AntiUninstallManager.unlockCompletesAt(config)
-        if (completesAt != null && System.currentTimeMillis() >= completesAt) {
-            finishProtection()
-            return
-        }
-
-        groupSetup.isVisible = false
-
-        if (completesAt == null) {
-            groupProtected.isVisible = true
-            groupUnlocking.isVisible = false
-            statusTitle.text = getString(R.string.anti_uninstall_status_on_title)
-            statusBody.text = modeSummary(config)
-        } else {
-            groupProtected.isVisible = false
-            groupUnlocking.isVisible = true
-            cancelUnlockButton.isVisible = config.mode == AntiUninstallMode.COOLDOWN
-            statusTitle.text = getString(R.string.anti_uninstall_status_unlocking_title)
-            statusBody.text = getString(
-                R.string.anti_uninstall_status_unlocking_body,
-                formatRemaining(completesAt - System.currentTimeMillis())
-            )
-        }
-    }
-
-    private fun modeSummary(config: AntiUninstallConfig): String = when (config.mode) {
-        AntiUninstallMode.PASSWORD -> getString(R.string.anti_uninstall_summary_password)
-        AntiUninstallMode.TIMED -> resources.getQuantityString(
-            R.plurals.anti_uninstall_summary_timed, config.timedUnlockDays, config.timedUnlockDays
-        )
-        AntiUninstallMode.COOLDOWN -> getString(R.string.anti_uninstall_summary_cooldown)
+        statusTitle.text = getString(R.string.anti_uninstall_status_on_title)
+        statusBody.text = getString(R.string.anti_uninstall_summary_password)
     }
 
     private fun onEnableClicked() {
-        when (selectedMode) {
-            AntiUninstallMode.PASSWORD -> {
-                // Reuse the app's six digit code instead of setting a second password.
-                pendingMode = AntiUninstallMode.PASSWORD
-                pendingHash = LoginActivity.loginHash(requireContext())
-                requestAdminThenEnable()
-            }
-            AntiUninstallMode.TIMED -> {
-                val days = daysInput.text?.toString()?.toIntOrNull() ?: 0
-                if (days < 1) {
-                    daysInputLayout.error = getString(R.string.anti_uninstall_days_error)
-                    return
-                }
-                daysInputLayout.error = null
-                pendingMode = AntiUninstallMode.TIMED
-                pendingDays = days
-                requestAdminThenEnable()
-            }
-            AntiUninstallMode.COOLDOWN -> {
-                pendingMode = AntiUninstallMode.COOLDOWN
-                requestAdminThenEnable()
-            }
+        if (LoginActivity.loginHash(requireContext()).isEmpty()) {
+            Toast.makeText(requireContext(), R.string.anti_uninstall_setup_again, Toast.LENGTH_LONG).show()
+            return
         }
+        // Once protection is on, Android's permission screens for MBSI are closed until the
+        // six digit code is typed. Everything MBSI needs has to be granted before it locks.
+        if (!PermissionUtils.hasAllRequiredPermissions(requireContext())) {
+            Toast.makeText(requireContext(), R.string.anti_uninstall_permissions_needed, Toast.LENGTH_LONG).show()
+            return
+        }
+        requestAdminThenEnable()
     }
 
     private fun requestAdminThenEnable() {
@@ -271,8 +147,8 @@ class AntiUninstallFragment : Fragment() {
     }
 
     private fun enableProtection() {
-        // Never lock the user in with a password that can't be entered.
-        if (pendingMode == AntiUninstallMode.PASSWORD && pendingHash.isEmpty()) {
+        val hash = LoginActivity.loginHash(requireContext())
+        if (hash.isEmpty()) {
             Toast.makeText(requireContext(), R.string.anti_uninstall_setup_again, Toast.LENGTH_LONG).show()
             return
         }
@@ -280,59 +156,36 @@ class AntiUninstallFragment : Fragment() {
             dataStore.updateAntiUninstallConfig {
                 it.copy(
                     isEnabled = true,
-                    mode = pendingMode,
-                    passwordHash = if (pendingMode == AntiUninstallMode.PASSWORD) pendingHash else "",
-                    timedUnlockDays = if (pendingMode == AntiUninstallMode.TIMED) pendingDays else it.timedUnlockDays,
+                    mode = AntiUninstallMode.PASSWORD,
+                    passwordHash = hash,
                     unlockRequestedAtMs = 0L
                 )
+            }
+            // On a device owner phone Android itself can stop the uninstall and lock the
+            // runtime permissions. On a normal phone these calls do nothing.
+            withContext(Dispatchers.IO) {
+                DeviceOwnerHelper.setUninstallBlocked(requireContext(), true)
+                DeviceOwnerHelper.lockPermissions(requireContext())
             }
             Toast.makeText(requireContext(), R.string.anti_uninstall_turned_on, Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun onTurnOffClicked() {
-        when (latestConfig.mode) {
-            AntiUninstallMode.PASSWORD -> showVerifyPasswordDialog { typed ->
-                // Local protection lifts with the app's six digit code, read live so a changed
-                // code works at once. An admin managed phone still uses the admin's own code.
-                val stored = if (latestConfig.adminManaged) latestConfig.passwordHash
-                else LoginActivity.loginHash(requireContext())
-                viewLifecycleOwner.lifecycleScope.launch {
-                    // The admin's code verifier is PBKDF2, which takes a moment.
-                    val ok = withContext(Dispatchers.Default) { AntiUninstallManager.verifyPassword(typed, stored) }
-                    if (ok) {
-                        finishProtection()
-                    } else {
-                        Toast.makeText(requireContext(), R.string.anti_uninstall_wrong_password, Toast.LENGTH_SHORT).show()
-                    }
+        showVerifyPasswordDialog { typed ->
+            // An admin managed phone uses the admin's own code. Every other phone uses the
+            // app's six digit code.
+            val stored = if (latestConfig.adminManaged) latestConfig.passwordHash
+            else LoginActivity.loginHash(requireContext())
+            viewLifecycleOwner.lifecycleScope.launch {
+                // The admin's code verifier is PBKDF2, which takes a moment.
+                val ok = withContext(Dispatchers.Default) { AntiUninstallManager.verifyPassword(typed, stored) }
+                if (ok) {
+                    finishProtection()
+                } else {
+                    Toast.makeText(requireContext(), R.string.anti_uninstall_wrong_password, Toast.LENGTH_SHORT).show()
                 }
             }
-            AntiUninstallMode.TIMED -> MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.anti_uninstall_turn_off)
-                .setMessage(resources.getQuantityString(
-                    R.plurals.anti_uninstall_timed_confirm, latestConfig.timedUnlockDays, latestConfig.timedUnlockDays
-                ))
-                .setNegativeButton(R.string.anti_uninstall_cancel, null)
-                .setPositiveButton(R.string.anti_uninstall_start) { _, _ -> startUnlockRequest() }
-                .show()
-            AntiUninstallMode.COOLDOWN -> MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.anti_uninstall_turn_off)
-                .setMessage(R.string.anti_uninstall_cooldown_confirm)
-                .setNegativeButton(R.string.anti_uninstall_cancel, null)
-                .setPositiveButton(R.string.anti_uninstall_start) { _, _ -> startUnlockRequest() }
-                .show()
-        }
-    }
-
-    private fun startUnlockRequest() {
-        viewLifecycleOwner.lifecycleScope.launch {
-            dataStore.updateAntiUninstallConfig { it.copy(unlockRequestedAtMs = System.currentTimeMillis()) }
-        }
-    }
-
-    private fun cancelUnlock() {
-        viewLifecycleOwner.lifecycleScope.launch {
-            dataStore.updateAntiUninstallConfig { it.copy(unlockRequestedAtMs = 0L) }
         }
     }
 
@@ -364,18 +217,5 @@ class AntiUninstallFragment : Fragment() {
                 onPassword(passwordField.text?.toString().orEmpty())
             }
             .show()
-    }
-
-    private fun formatRemaining(millis: Long): String {
-        val clamped = millis.coerceAtLeast(0)
-        val days = TimeUnit.MILLISECONDS.toDays(clamped)
-        val hours = TimeUnit.MILLISECONDS.toHours(clamped) % 24
-        val minutes = TimeUnit.MILLISECONDS.toMinutes(clamped) % 60
-        val seconds = TimeUnit.MILLISECONDS.toSeconds(clamped) % 60
-        return if (days > 0) {
-            getString(R.string.anti_uninstall_remaining_with_days, days, hours, minutes, seconds)
-        } else {
-            getString(R.string.anti_uninstall_remaining, hours, minutes, seconds)
-        }
     }
 }

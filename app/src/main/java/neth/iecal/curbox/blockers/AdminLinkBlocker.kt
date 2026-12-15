@@ -73,6 +73,9 @@ class AdminLinkBlocker : BaseBlocker() {
         // With the screen off the phone still says it is online, just less often (battery).
         // The server counts a phone online for 150 seconds after a sync, so keep this below that.
         private const val SYNC_INTERVAL_SCREEN_OFF_MS = 60_000L
+        // After the admin removed this phone there is nothing to sync. Asking less often is
+        // kind to the battery; protection itself stays on.
+        private const val ADMIN_REMOVED_SYNC_INTERVAL_MS = 10 * 60_000L
         private const val MOVE_RETRY_MS = 60_000L
         private const val APPS_REPORT_INTERVAL_MS = 5 * 60_000L
         private const val SITE_BLOCK_COOLDOWN_MS = 1500L
@@ -138,6 +141,9 @@ class AdminLinkBlocker : BaseBlocker() {
     @Volatile private var lastUsageReportMs = 0L
     @Volatile private var lastSiteBlockMs = 0L
     @Volatile private var ownerChecked = false
+    // The admin panel removed this phone. Protection stays on, so only the six digit code
+    // can release it. Sync backs off instead of asking a server that no longer knows us.
+    @Volatile private var adminRemoved = false
     // Sync tries that failed in a row; the admin is told when there were many.
     @Volatile private var failedSyncs = 0
     // When syncs started failing, and whether the phone had no network at all meanwhile
@@ -198,6 +204,7 @@ class AdminLinkBlocker : BaseBlocker() {
     }
 
     private fun syncInterval(): Long {
+        if (adminRemoved) return ADMIN_REMOVED_SYNC_INTERVAL_MS
         val interactive = runCatching { service.getSystemService(PowerManager::class.java)?.isInteractive }.getOrNull() ?: true
         return if (interactive) SYNC_INTERVAL_MS else SYNC_INTERVAL_SCREEN_OFF_MS
     }
@@ -211,6 +218,7 @@ class AdminLinkBlocker : BaseBlocker() {
         blockedSites = newConfig.blockedSites.map(AdminLinkClient::normalizeSite).filter { it.isNotEmpty() }
         allowSites = newConfig.allowSites.map(AdminLinkClient::normalizeSite).filter { it.isNotEmpty() }
         if (tokenChanged) {
+            adminRemoved = false
             lastAppsReportMs = 0L
             lastUsageReportMs = 0L
             syncNow.trySend(Unit)
@@ -504,26 +512,22 @@ class AdminLinkBlocker : BaseBlocker() {
                 handleMessages(current, json.optJSONArray("messages"))
                 stopScreenCapture()
                 if (!ownerChecked) {
-                    // Only a device owner can stop uninstalls; on a normal phone this does nothing.
+                    // Only a device owner can stop uninstalls and lock permissions; on a normal
+                    // phone these do nothing.
                     ownerChecked = true
                     DeviceOwnerHelper.setUninstallBlocked(service, true)
+                    DeviceOwnerHelper.lockPermissions(service)
                 }
                 followMove(json.optString("moveTo", ""), current)
             }
             401 -> {
-                // The admin removed this phone, so its blocks are lifted too.
-                service.dataStoreManager.updateAdminLinkConfig {
-                    if (it.deviceToken == current.deviceToken) AdminLinkConfig() else it
-                }
-                DeviceOwnerHelper.releaseManagement(service)
-                releaseAdminUninstallProtection()
-                neth.iecal.curbox.utils.ProtectionLock.clear(service)
-                ownerChecked = false
+                // The admin removed this phone. Protection stays on: the six digit code on
+                // the phone is still the only way to release it. Live view stops and sync
+                // backs off. Nothing else is cleared here.
+                adminRemoved = true
                 neth.iecal.curbox.services.ScreenCaptureService.streaming = false
                 neth.iecal.curbox.services.ScreenCaptureService.stop(service)
-                // The server says 401 only to a phone the admin really removed (an unknown
-                // token gets 409), so MBSI removes itself from the phone too.
-                if (current.isLinked()) neth.iecal.curbox.utils.SelfUninstall.start(service)
+                Log.w(TAG, "Admin removed this phone; local protection stays on")
             }
             else -> Log.w(TAG, "Admin answered ${response.code}")
         }
@@ -596,16 +600,6 @@ class AdminLinkBlocker : BaseBlocker() {
             .put("battery", ServiceProtectionManager.isIgnoringBatteryOptimizations(service))
             .put("uninstallProtection", anti.isEnabled && AntiUninstallManager.isAdminActive(service))
             .put("deviceOwner", DeviceOwnerHelper.isDeviceOwner(service))
-    }
-
-    /** The admin removed this phone: uninstall protection that was on for the admin goes too. */
-    private suspend fun releaseAdminUninstallProtection() {
-        var wasAdmin = false
-        service.dataStoreManager.updateAntiUninstallConfig {
-            wasAdmin = it.adminManaged
-            if (it.adminManaged) it.copy(isEnabled = false, adminManaged = false, passwordHash = "", unlockRequestedAtMs = 0L) else it
-        }
-        if (wasAdmin) runCatching { AntiUninstallManager.removeProtection(service) }
     }
 
     private fun parseCategoryLimits(array: JSONArray?): List<AdminCategoryLimit> {
