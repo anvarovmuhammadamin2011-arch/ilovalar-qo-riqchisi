@@ -984,7 +984,7 @@ const UZ = {
   "No activity yet.": "Hali faollik yo‘q.", "Recent": "So‘nggi hodisalar", "devices": "qurilma", "users": "foydalanuvchi",
   "sign-ins": "marta kirdi", "sign-in": "marta kirdi", "No devices match.": "Mos qurilma topilmadi.",
   "No devices yet. Use Add device.": "Hali qurilma yo‘q. “Qurilma qo‘shish” tugmasini bosing.",
-  "Phone": "Telefon", "Computer": "Kompyuter",
+  "Phone": "Telefon", "Computer": "Kompyuter", "PC": "PC", "Filtered": "Filtrlangan",
   "Every connected phone in one place. Watch any screen live.": "Barcha ulangan telefonlar bir joyda. Istalgan ekranni jonli ko‘ring.",
   "Live now": "Hozir jonli", "Watch all online": "Barcha onlaynni ko‘rish", "Stop all": "Hammasini to‘xtatish",
   "No phones connected yet.": "Hali birorta telefon ulanmagan.",
@@ -5978,6 +5978,7 @@ function renderRuleSources(d) {
 // Groups on the left; click one to see its students and devices on the right. A group named
 // like a student group (IT-1) holds those students and all their devices on its own.
 let groupSel = "";
+let groupDeviceFilter = new Set();
 
 function groupStudents(g) {
   const name = g.name.toLowerCase();
@@ -6036,11 +6037,21 @@ function renderGroupPanel(g) {
   panel.replaceChildren();
   if (!g) { panel.append(emptyState("users", "No groups yet. Make one, like Class 8A."), button("New group", "primary", "plus", newGroup)); return; }
   const index = overview.groups.indexOf(g);
-  const students = groupStudents(g);
+  const allStudents = groupStudents(g);
   const ids = groupDeviceIds(g);
   const devs = overview.devices.filter((d) => ids.has(d.id));
   const phones = devs.filter((d) => can(d, "focus"));
   const usedBy = overview.profiles.filter((p) => p.assign.groups.includes(g.id)).map((p) => p.name);
+
+  // Filter students by device type: PC or phone
+  const students = allStudents.filter((u) => {
+    if (!groupDeviceFilter.size) return true;
+    const mine = overview.devices.filter((d) => d.user === u.username);
+    let match = false;
+    if (groupDeviceFilter.has("pc") && mine.some(isPc)) match = true;
+    if (groupDeviceFilter.has("phone") && mine.some((d) => can(d, "focus"))) match = true;
+    return match;
+  });
 
   const head = el("div", "uhead");
   const info = el("div", "grow");
@@ -6052,6 +6063,19 @@ function renderGroupPanel(g) {
   stats.append(userStat("Students", String(students.length)), userStat("Devices", String(devs.length)),
     userStat("Online", String(devs.filter((d) => d.online).length), devs.some((d) => d.online) ? "good" : ""),
     userStat("Profiles", String(usedBy.length)));
+
+  // Device type filter bar: PC / Phone
+  const filterBar = el("div", "toolbar");
+  const pcBox = el("input"); pcBox.type = "checkbox"; pcBox.checked = groupDeviceFilter.has("pc");
+  pcBox.onchange = () => { pcBox.checked ? groupDeviceFilter.add("pc") : groupDeviceFilter.delete("pc"); memo.groups = ""; updateGroups(); };
+  const pcLabel = el("label", "");
+  pcLabel.append(pcBox, document.createTextNode(" " + tr("PC")));
+  const phoneBox = el("input"); phoneBox.type = "checkbox"; phoneBox.checked = groupDeviceFilter.has("phone");
+  phoneBox.onchange = () => { phoneBox.checked ? groupDeviceFilter.add("phone") : groupDeviceFilter.delete("phone"); memo.groups = ""; updateGroups(); };
+  const phoneLabel = el("label", "");
+  phoneLabel.append(phoneBox, document.createTextNode(" " + tr("Phone")));
+  filterBar.append(pcLabel, phoneLabel);
+  if (groupDeviceFilter.size) filterBar.appendChild(el("span", "tiny muted", " · " + tr("Filtered")));
 
   const body = el("div", "gstudents");
   body.appendChild(el("div", "klabel usub", tr("Students") + " (" + students.length + ")"));
@@ -6083,7 +6107,7 @@ function renderGroupPanel(g) {
     if (ok) saveGroups(overview.groups.filter((_, i) => i !== index), "Group deleted.");
   });
   actions.append(del);
-  panel.append(head, stats, body, actions);
+  panel.append(head, stats, filterBar, body, actions);
 }
 
 async function saveGroups(list, message) {
