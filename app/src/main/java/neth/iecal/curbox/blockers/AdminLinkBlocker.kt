@@ -153,6 +153,9 @@ class AdminLinkBlocker : BaseBlocker() {
     // Message ids already shown (so each opens once) and ids to confirm to the server.
     private val messagePrefs by lazy { service.getSharedPreferences("admin_messages", Context.MODE_PRIVATE) }
     @Volatile private var lastPackage = ""
+    // Screen on means the phone is actively used; screen off means the admin should
+    // see it as offline after the server timeout (~150 s without sync).
+    @Volatile private var screenOn = true
 
     fun setup(service: BaseBlockingService) {
         if (service !is AppBlockerService) return
@@ -175,6 +178,7 @@ class AdminLinkBlocker : BaseBlocker() {
         syncJob = scope.launchSafely { syncLoop() }
         rulesJob?.cancel()
         rulesJob = scope.launchSafely { rulesLoop() }
+        setupScreenReceiver()
     }
 
     /**
@@ -205,6 +209,9 @@ class AdminLinkBlocker : BaseBlocker() {
 
     private fun syncInterval(): Long {
         if (adminRemoved) return ADMIN_REMOVED_SYNC_INTERVAL_MS
+        // Ekran yopganda sink infrequent bo'lsin, server ~150 soniya kutib telefonni offline deb belgilaydi.
+        // Ekran ochiqda 10 soniya bilan bir sink yuboriladi va telefon online hisoblanadi.
+        if (!screenOn) return ADMIN_REMOVED_SYNC_INTERVAL_MS
         val interactive = runCatching { service.getSystemService(PowerManager::class.java)?.isInteractive }.getOrNull() ?: true
         return if (interactive) SYNC_INTERVAL_MS else SYNC_INTERVAL_SCREEN_OFF_MS
     }
@@ -212,7 +219,7 @@ class AdminLinkBlocker : BaseBlocker() {
     private fun applyConfig(newConfig: AdminLinkConfig) {
         val tokenChanged = newConfig.deviceToken != config.deviceToken
         config = newConfig
-        keepAwake(newConfig.isLinked())
+        keepAwake(newConfig.isLinked() && screenOn)
         // Essential apps stay usable so a block can never trap the phone.
         blockedApps = newConfig.blockedApps.toSet() - essentialPackages
         blockedSites = newConfig.blockedSites.map(AdminLinkClient::normalizeSite).filter { it.isNotEmpty() }
@@ -779,6 +786,47 @@ class AdminLinkBlocker : BaseBlocker() {
         if (!receiverRegistered) return
         service.unregisterReceiver(refreshReceiver)
         receiverRegistered = false
+        removeScreenReceiver()
+    }
+
+    private fun setupScreenReceiver() {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        ContextCompat.registerReceiver(
+            service,
+            screenReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+    }
+
+    private fun removeScreenReceiver() {
+        try {
+            service.unregisterReceiver(screenReceiver)
+        } catch (e: IllegalArgumentException) {
+            // Already unregistered
+        }
+    }
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = intent?.action
+            when (action) {
+                Intent.ACTION_SCREEN_ON -> {
+                    screenOn = true
+                    // Ekran ochilganda CPUni uyqidan olib, serverga darhol xabar yuboramiz.
+                    keepAwake(config.isLinked() && screenOn)
+                    syncNow.trySend(Unit)
+                }
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenOn = false
+                    // Ekran yopganda CPU uyqiga ketishi va server telefonni offline deb belgilashi kerak.
+                    keepAwake(config.isLinked() && screenOn)
+                }
+            }
+        }
     }
 
     fun onDestroy() {
@@ -790,6 +838,7 @@ class AdminLinkBlocker : BaseBlocker() {
         rulesNow.close()
         mainHandler.removeCallbacksAndMessages(null)
         keepAwake(false)
+        removeScreenReceiver()
     }
 
     private fun CoroutineScope.launchSafely(block: suspend () -> Unit): Job = launch {
