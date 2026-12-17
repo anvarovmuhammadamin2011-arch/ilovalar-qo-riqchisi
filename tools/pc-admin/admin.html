@@ -537,15 +537,6 @@ window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", fun
   .ulist { display: flex; flex-direction: column; gap: 8px; position: sticky; top: 12px; padding: 14px; }
   .usearch { width: 100%; }
   .ubranch { display: flex; width: 100%; }
-  .udevicefilter { display: flex; flex-direction: column; align-items: stretch; gap: 6px; margin: 0; }
-  .udevicefilter-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .udevice-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .udevicefilter .choice { position: relative; flex: 1; justify-content: center; margin: 0; padding: 8px 10px; min-height: 40px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--muted); transition: color .15s, background .15s, border-color .15s; }
-  .udevicefilter .choice input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-  .udevicefilter .choice:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
-  .udevicefilter .choice.selected { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 55%, var(--line)); background: var(--primary-soft); }
-  .udevicefilter .choice svg.ic { width: 16px; height: 16px; }
-  .udevicefilter .filter-count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
   .ubranch button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 6px; transition: background .2s, color .2s; }
   .ubranch .bcount { font-size: 11px; font-weight: 500; opacity: .8; }
   .urows { overflow-y: auto; max-height: calc(100vh - 230px); min-height: 120px; margin: 0 -6px; padding: 0 6px; }
@@ -641,6 +632,15 @@ window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", fun
   .gnote { white-space: normal; margin: 0 0 4px; }
   .gonline { font-size: 12px; color: var(--ok); font-weight: 600; white-space: nowrap; }
   .gstudents { display: flex; flex-direction: column; }
+  .gdevicefilter { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+  .gdevicefilter-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .gdevice-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .gdevice-option { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--muted); cursor: pointer; transition: color .15s, background .15s, border-color .15s; }
+  .gdevice-option input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .gdevice-option:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+  .gdevice-option.selected { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 55%, var(--line)); background: var(--primary-soft); }
+  .gdevice-option svg.ic { width: 16px; height: 16px; }
+  .gdevice-count { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
   .srow { width: 100%; display: flex; align-items: center; gap: 10px; background: none; color: var(--text); padding: 7px 8px; border-radius: 10px; font-weight: 500; justify-content: flex-start; text-align: left; border-bottom: 1px solid var(--line); border-radius: 0; }
   .srow:hover { background: var(--bg); }
   .srow .snum { width: 22px; color: var(--muted); font-size: 12px; text-align: right; flex: none; }
@@ -994,10 +994,9 @@ const UZ = {
   "sign-ins": "marta kirdi", "sign-in": "marta kirdi", "No devices match.": "Mos qurilma topilmadi.",
   "No devices yet. Use Add device.": "Hali qurilma yo‘q. “Qurilma qo‘shish” tugmasini bosing.",
   "Phone": "Telefon", "Computer": "Kompyuter", "PC": "PC", "Filtered": "Filtrlangan",
-  "Show users with any selected device": "Tanlangan qurilmadan biri bor foydalanuvchilar",
-  "No users match these device filters.": "Bu qurilma filtrlariga mos foydalanuvchi yo‘q.",
-  "No user details to show.": "Ko‘rsatish uchun foydalanuvchi maʼlumoti yo‘q.",
-  "Clear filters": "Filtrlarni tozalash",
+  "Show students with any selected device": "Tanlangan qurilmalardan biri bor o‘quvchilar",
+  "Clear device filters": "Qurilma filtrlarini tozalash",
+  "No students match these device filters.": "Bu qurilma filtrlariga mos o‘quvchi topilmadi.",
   "Every connected phone in one place. Watch any screen live.": "Barcha ulangan telefonlar bir joyda. Istalgan ekranni jonli ko‘ring.",
   "Live now": "Hozir jonli", "Watch all online": "Barcha onlaynni ko‘rish", "Stop all": "Hammasini to‘xtatish",
   "No phones connected yet.": "Hali birorta telefon ulanmagan.",
@@ -5991,12 +5990,20 @@ function renderRuleSources(d) {
 // Groups on the left; click one to see its students and devices on the right. A group named
 // like a student group (IT-1) holds those students and all their devices on its own.
 let groupSel = "";
-let groupDeviceFilter = new Set();
+const groupDeviceFilters = new Map();
 
 function groupStudents(g) {
   const name = g.name.toLowerCase();
   return overview.users.filter((u) => (u.group || "").toLowerCase() === name)
     .sort((a, b) => userName(a).localeCompare(userName(b)));
+}
+function groupDeviceFilterFor(groupId) {
+  if (!groupDeviceFilters.has(groupId)) groupDeviceFilters.set(groupId, new Set());
+  return groupDeviceFilters.get(groupId);
+}
+function studentHasDeviceType(student, type) {
+  const devices = overview.devices.filter((d) => d.user === student.username);
+  return type === "pc" ? devices.some(isPc) : devices.some((d) => d.platform === "android" || d.platform === "ios");
 }
 function groupDeviceIds(g) {
   const names = new Set(groupStudents(g).map((u) => u.username));
@@ -6024,7 +6031,8 @@ function updateGroups() {
   const groups = [...overview.groups].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   if (!groups.some((g) => g.id === groupSel)) groupSel = groups.length ? groups[0].id : "";
   if (!changed("groups", [overview.groups, overview.users, overview.devices.map((d) => [d.id, d.name, d.user, d.online]),
-    overview.profiles.map((p) => [p.name, p.assign]), groupSel])) return;
+    overview.profiles.map((p) => [p.name, p.assign]), groupSel,
+    groupSel ? [...groupDeviceFilterFor(groupSel)] : []])) return;
   const list = $("groupList");
   list.replaceChildren();
   if (!groups.length) list.appendChild(emptyState("users", "No groups yet. Make one, like Class 8A."));
@@ -6055,15 +6063,10 @@ function renderGroupPanel(g) {
   const devs = overview.devices.filter((d) => ids.has(d.id));
   const phones = devs.filter((d) => can(d, "focus"));
   const usedBy = overview.profiles.filter((p) => p.assign.groups.includes(g.id)).map((p) => p.name);
+  const deviceFilter = groupDeviceFilterFor(g.id);
 
-  // Filter students by device type: PC or phone
   const students = allStudents.filter((u) => {
-    if (!groupDeviceFilter.size) return true;
-    const mine = overview.devices.filter((d) => d.user === u.username);
-    let match = false;
-    if (groupDeviceFilter.has("pc") && mine.some(isPc)) match = true;
-    if (groupDeviceFilter.has("phone") && mine.some((d) => can(d, "focus"))) match = true;
-    return match;
+    return !deviceFilter.size || [...deviceFilter].some((type) => studentHasDeviceType(u, type));
   });
 
   const head = el("div", "uhead");
@@ -6077,22 +6080,46 @@ function renderGroupPanel(g) {
     userStat("Online", String(devs.filter((d) => d.online).length), devs.some((d) => d.online) ? "good" : ""),
     userStat("Profiles", String(usedBy.length)));
 
-  // Device type filter bar: PC / Phone
-  const filterBar = el("div", "toolbar");
-  const pcBox = el("input"); pcBox.type = "checkbox"; pcBox.checked = groupDeviceFilter.has("pc");
-  pcBox.onchange = () => { pcBox.checked ? groupDeviceFilter.add("pc") : groupDeviceFilter.delete("pc"); memo.groups = ""; updateGroups(); };
-  const pcLabel = el("label", "");
-  pcLabel.append(pcBox, document.createTextNode(" " + tr("PC")));
-  const phoneBox = el("input"); phoneBox.type = "checkbox"; phoneBox.checked = groupDeviceFilter.has("phone");
-  phoneBox.onchange = () => { phoneBox.checked ? groupDeviceFilter.add("phone") : groupDeviceFilter.delete("phone"); memo.groups = ""; updateGroups(); };
-  const phoneLabel = el("label", "");
-  phoneLabel.append(phoneBox, document.createTextNode(" " + tr("Phone")));
-  filterBar.append(pcLabel, phoneLabel);
-  if (groupDeviceFilter.size) filterBar.appendChild(el("span", "tiny muted", " · " + tr("Filtered")));
+  const filterBar = el("div", "gdevicefilter");
+  const filterHead = el("div", "gdevicefilter-head");
+  filterHead.append(el("span", "tiny muted", tr("Show students with any selected device")));
+  const clearFilter = button("Clear", "link small", null, () => {
+    deviceFilter.clear();
+    memo.groups = "";
+    updateGroups();
+  });
+  clearFilter.classList.toggle("hidden", !deviceFilter.size);
+  clearFilter.setAttribute("aria-label", tr("Clear device filters"));
+  filterHead.appendChild(clearFilter);
+  const filterOptions = el("div", "gdevice-options");
+  for (const [type, label] of [["pc", "PC"], ["phone", "Phone"]]) {
+    const checkbox = el("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = deviceFilter.has(type);
+    checkbox.dataset.type = type;
+    checkbox.setAttribute("aria-label", tr(label));
+    checkbox.onchange = () => {
+      checkbox.checked ? deviceFilter.add(type) : deviceFilter.delete(type);
+      memo.groups = "";
+      updateGroups();
+      const next = $("groupPanel").querySelector('input[data-type="' + type + '"]');
+      if (next) next.focus();
+    };
+    const count = allStudents.filter((u) => studentHasDeviceType(u, type)).length;
+    const option = el("label", "gdevice-option" + (checkbox.checked ? " selected" : ""));
+    option.append(checkbox, icon(type === "pc" ? "computer" : "phone"),
+      document.createTextNode(tr(label)), el("span", "gdevice-count", String(count)));
+    filterOptions.appendChild(option);
+  }
+  filterBar.append(filterHead, filterOptions);
 
   const body = el("div", "gstudents");
   body.appendChild(el("div", "klabel usub", tr("Students") + " (" + students.length + ")"));
-  if (!students.length) body.appendChild(el("p", "muted small", "No students in this group. Give users this group on the Users page."));
+  if (!students.length) {
+    body.appendChild(el("p", "muted small", deviceFilter.size && allStudents.length
+      ? "No students match these device filters."
+      : "No students in this group. Give users this group on the Users page."));
+  }
   students.forEach((u, i) => {
     const mine = overview.devices.filter((d) => d.user === u.username);
     const isOnline = mine.some((d) => d.online);
@@ -6117,7 +6144,10 @@ function renderGroupPanel(g) {
   if (phones.length) actions.append(button("Lock phones", "ghost", "lock", () => focusDialog(phones, false)));
   const del = button("Delete group", "danger", "trash", async () => {
     const ok = await modal({ title: "Delete " + g.name + "?", message: "Its devices stay. Profiles given to this group stop applying to them.", confirmText: "Delete", danger: true });
-    if (ok) saveGroups(overview.groups.filter((_, i) => i !== index), "Group deleted.");
+    if (ok) {
+      groupDeviceFilters.delete(g.id);
+      saveGroups(overview.groups.filter((_, i) => i !== index), "Group deleted.");
+    }
   });
   actions.append(del);
   panel.append(head, stats, filterBar, body, actions);
@@ -6748,7 +6778,7 @@ async function saveGlobalSites(body) {
 // ---------------------------------------------------------------- users
 // Users: a list grouped by class group on the left, everything about the chosen one on the right.
 // The list shows one branch at a time; the admin picks AI Hub or MBSI school first.
-const userView = { sel: "", sub: "devices", q: "", shut: new Set(), types: new Set(), branch: localStorage.getItem("curboxBranch") === "mbsi" ? "mbsi" : "aihub" };
+const userView = { sel: "", sub: "devices", q: "", shut: new Set(), branch: localStorage.getItem("curboxBranch") === "mbsi" ? "mbsi" : "aihub" };
 
 // The school's two branches: the groups IT1 to IT5 (also IT-1, IT 1) study at AI Hub, everyone
 // else at MBSI school. Keep in step with branchOf() in CurboxAdmin.java.
@@ -6776,63 +6806,6 @@ function userInitials(u) {
 function groupsOfUsers() {
   return [...new Set(overview.users.map((u) => u.group).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 }
-function userHasDeviceType(u, type) {
-  const mine = overview.devices.filter((d) => d.user === u.username);
-  return type === "pc" ? mine.some(isPc) : mine.some((d) => d.platform === "android" || d.platform === "ios");
-}
-function matchesUserDeviceFilter(u) {
-  return !userView.types.size || [...userView.types].some((type) => userHasDeviceType(u, type));
-}
-function clearUserFilters() {
-  userView.types.clear();
-  userView.q = "";
-  const search = $("userSearch");
-  if (search) search.value = "";
-  memo.users = "";
-  updateUsers();
-}
-function renderUserDeviceFilter(box) {
-  const head = el("div", "udevicefilter-head");
-  head.append(el("span", "tiny muted", tr("Show users with any selected device")));
-  const clear = button("Clear filters", "link small", null, clearUserFilters);
-  clear.classList.add("clear-user-filters");
-  clear.classList.toggle("hidden", !userView.types.size && !userView.q);
-  clear.setAttribute("aria-label", tr("Clear filters"));
-  head.appendChild(clear);
-  const options = el("div", "udevice-options");
-  const branchUsers = overview.users.filter((u) => branchOf(u.group) === userView.branch);
-  for (const [type, label] of [["pc", "PC"], ["phone", "Phone"]]) {
-    const input = el("input");
-    input.type = "checkbox";
-    input.checked = userView.types.has(type);
-    input.dataset.type = type;
-    input.setAttribute("aria-label", tr(label));
-    input.onchange = () => {
-      input.checked ? userView.types.add(type) : userView.types.delete(type);
-      memo.users = "";
-      updateUsers();
-    };
-    const item = el("label", "choice" + (input.checked ? " selected" : ""));
-    const matchingCount = branchUsers.filter((u) => userHasDeviceType(u, type)).length;
-    item.append(input, icon(type === "pc" ? "computer" : "phone"),
-      document.createTextNode(tr(label)), el("span", "filter-count", String(matchingCount)));
-    options.appendChild(item);
-  }
-  box.replaceChildren(head, options);
-}
-function updateUserDeviceFilter() {
-  const box = $("userDeviceFilter");
-  if (!box) return;
-  const branchUsers = overview.users.filter((u) => branchOf(u.group) === userView.branch);
-  for (const input of box.querySelectorAll("input[data-type]")) {
-    const type = input.dataset.type;
-    input.checked = userView.types.has(type);
-    input.parentElement.classList.toggle("selected", input.checked);
-    input.parentElement.querySelector(".filter-count").textContent =
-      String(branchUsers.filter((u) => userHasDeviceType(u, type)).length);
-  }
-  box.querySelector(".clear-user-filters").classList.toggle("hidden", !userView.types.size && !userView.q);
-}
 
 function mountUsers(content) {
   setTitle("Users");
@@ -6855,14 +6828,10 @@ function mountUsers(content) {
   const side = el("section", "card ulist");
   const search = el("input", "usearch");
   search.type = "search";
-  search.id = "userSearch";
   search.placeholder = tr("Search by name, login or group");
   search.setAttribute("aria-label", tr("Search users"));
   search.value = userView.q;
   search.oninput = () => { userView.q = search.value; memo.users = ""; updateUsers(); };
-  const deviceFilter = el("div", "udevicefilter");
-  deviceFilter.id = "userDeviceFilter";
-  renderUserDeviceFilter(deviceFilter);
   const branches = el("div", "seg ubranch");
   branches.id = "userBranches";
   branches.setAttribute("role", "tablist");
@@ -6871,7 +6840,7 @@ function mountUsers(content) {
   count.id = "userCount";
   const list = el("div", "urows");
   list.id = "userList";
-  side.append(branches, search, deviceFilter, count, list);
+  side.append(branches, search, count, list);
   const panel = el("section", "card upanel");
   panel.id = "userPanel";
   wrap.append(side, panel);
@@ -6895,18 +6864,13 @@ async function updateUsers() {
   }
   if (!$("userList")) return;
   const users = overview.users.filter((u) => branchOf(u.group) === userView.branch);
-  const filteredUsers = users.filter(matchesUserDeviceFilter);
-  if (!filteredUsers.some((u) => u.username === userView.sel)) userView.sel = filteredUsers.length ? sortUsers(filteredUsers)[0].username : "";
+  if (!users.some((u) => u.username === userView.sel)) userView.sel = users.length ? sortUsers(users)[0].username : "";
   const now = Date.now();
   if (!changed("users", [overview.users, overview.devices.map((d) => [d.id, d.user, d.name, d.platform, d.online, d.appVersion, d.effective && d.effective.schedules, d.freeDays, now - d.lastSeen < 60000]),
-    userUsage && userUsage.dailyTotal, userLog.length ? userLog[0].t : 0, userView.sel, userView.sub, userView.q, [...userView.types], [...userView.shut], userView.branch, tick()])) return;
-  updateUserDeviceFilter();
+    userUsage && userUsage.dailyTotal, userLog.length ? userLog[0].t : 0, userView.sel, userView.sub, userView.q, [...userView.shut], userView.branch, tick()])) return;
   renderBranchPicker();
   renderUserList(users);
-  const noMatchMessage = users.length && !filteredUsers.length
-    ? userView.types.size ? "No users match these device filters." : "Nothing found."
-    : null;
-  renderUserPanel(filteredUsers.find((u) => u.username === userView.sel), noMatchMessage);
+  renderUserPanel(users.find((u) => u.username === userView.sel));
 }
 
 /** AI Hub or MBSI school: two buttons with how many users each branch has and how many are online. */
@@ -6915,7 +6879,7 @@ function renderBranchPicker() {
   if (!box) return;
   box.replaceChildren();
   for (const [id, label] of BRANCHES) {
-    const members = overview.users.filter((u) => branchOf(u.group) === id && matchesUserDeviceFilter(u));
+    const members = overview.users.filter((u) => branchOf(u.group) === id);
     const online = members.filter((u) => overview.devices.some((d) => d.user === u.username && d.online)).length;
     const b = button("", id === userView.branch ? "on" : "", null, () => {
       if (userView.branch === id) return;
@@ -6941,12 +6905,8 @@ function sortUsers(users) {
 function renderUserList(users) {
   const list = $("userList");
   const q = userView.q.trim().toLowerCase();
-  const typed = sortUsers(users).filter(matchesUserDeviceFilter);
-  const shown = typed.filter((u) =>
-    !q || [userName(u), u.username, u.group || ""].some((s) => s.toLowerCase().includes(q)));
-  $("userCount").textContent = (q || userView.types.size)
-    ? shown.length + " / " + users.length
-    : users.length + " " + tr(users.length === 1 ? "user" : "users");
+  const shown = sortUsers(users).filter((u) => !q || [userName(u), u.username, u.group || ""].some((s) => s.toLowerCase().includes(q)));
+  $("userCount").textContent = q ? shown.length + " / " + users.length : users.length + " " + tr(users.length === 1 ? "user" : "users");
   const byGroup = new Map();
   for (const u of shown) {
     const key = u.group || "";
@@ -6955,11 +6915,7 @@ function renderUserList(users) {
   }
   const top = list.scrollTop;
   list.replaceChildren();
-  if (!shown.length) {
-    const message = users.length && userView.types.size ? "No users match these device filters."
-      : q ? "Nothing found." : "No users yet. Use Add user.";
-    list.appendChild(el("p", "muted small", message));
-  }
+  if (!shown.length) list.appendChild(el("p", "muted small", q ? "Nothing found." : "No users yet. Use Add user."));
   for (const [group, members] of byGroup) {
     const shut = !q && userView.shut.has(group);
     const online = members.filter((u) => overview.devices.some((d) => d.user === u.username && d.online)).length;
@@ -7029,12 +6985,11 @@ function credBox(label, value, opts) {
   return box;
 }
 
-function renderUserPanel(u, emptyMessage) {
+function renderUserPanel(u) {
   const panel = $("userPanel");
   panel.replaceChildren();
   if (!u) {
-    panel.appendChild(emptyState("users", emptyMessage ? "No user details to show." : "No users yet. Use Add user."));
-    if (!emptyMessage) panel.appendChild(button("Add user", "primary", "plus", addUserDialog));
+    panel.append(emptyState("users", "No users yet. Use Add user."), button("Add user", "primary", "plus", addUserDialog));
     return;
   }
   const mine = overview.devices.filter((d) => d.user === u.username);
