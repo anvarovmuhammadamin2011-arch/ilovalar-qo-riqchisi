@@ -4315,7 +4315,48 @@ function mountDevSites(panel) {
     quick.appendChild(row);
   }
   grid.append(sites, quick);
-  panel.appendChild(grid);
+
+  // One-click button to block all chat domains on every device.
+  const allCard = card("Block all chat domains", "block", "Block every domain from the chat on all phones and computers at once.");
+  allCard.style.marginTop = "12px";
+  const allBtn = button("Block all " + 41 + " domains", "danger", "block", async () => {
+    const domains = [
+      "crazygames.com", "poki.com", "yandex.com/games", "yandex.com",
+      "playhop.com", "msn.com/en-us/play", "aarp.org/games",
+      "gamesgames.com", "funbrain.com/games", "store.epicgames.com/collection/top-free-to-play",
+      "izzygames.com", "jiogames.com/online-gaming", "easy-games.io",
+      "bored.com/free-online-games", "allwebgames.com", "roblox.com/home",
+      "agame.com", "ea.com/games/library/online", "timepass.games", "king.com/game",
+      "freegames.org", "games.usatoday.com/all-games", "aol.com/games", "g5.com",
+      "playgama.com", "bloob.io", "addictinggames.com", "tvokids.com/games",
+      "sesamestreet.org/games", "duolingo.com/chess",
+      "porno365x.video", "ru.fap-guru.name", "porno365.navy",
+      "pornoaer.top/categories", "goodpornos.pro/categories", "sexlends.org/categories",
+      "pornolevel.one/categories", "pornovideodojki.top", "seks-studentki.city",
+      "mir-porno.com", "xvideos.in", "ixx.batsa.porn", "porno-labs.top",
+      "xhamster.best", "rt.pornhub.com", "porkahd.link", "eporner.com", "brazzers.com",
+      "my.porno365.navy", "xnxx.com", "ru.sex-studentki.top", "toprupornovideoss.cc"
+    ];
+    const ok = await modal({
+      title: "Block " + domains.length + " domains on every device?",
+      message: "These websites will be blocked on all phones and computers, now and for new devices.",
+      list: domains,
+      choices: [{ value: "all", label: "Block on all devices" }],
+      confirmText: "Block",
+      danger: true
+    });
+    if (ok !== "all") return;
+    const { status, data } = await saveGlobalSites({ add: domains });
+    if (status === 200) {
+      toast("Blocked on all devices.");
+      await refresh();
+      update();
+    } else if ($("siteError")) {
+      $("siteError").textContent = siteError(data);
+    }
+  });
+  allCard.appendChild(allBtn);
+  panel.appendChild(allCard);
 }
 
 function updateDevSites(d) {

@@ -163,7 +163,16 @@ public class CurboxAdmin {
         SITE_CATEGORIES.put("video", List.of("youtube.com", "twitch.tv", "netflix.com", "vimeo.com",
             "dailymotion.com", "kick.com"));
         SITE_CATEGORIES.put("gaming", List.of("roblox.com", "steampowered.com", "epicgames.com", "poki.com",
-            "crazygames.com", "miniclip.com", "friv.com"));
+            "crazygames.com", "miniclip.com", "friv.com", "playhop.com", "gamesgames.com", "funbrain.com",
+            "izzygames.com", "jiogames.com", "easy-games.io", "bored.com", "allwebgames.com", "agame.com",
+            "ea.com", "timepass.games", "freegames.org", "games.usatoday.com", "aol.com", "g5.com",
+            "playgama.com", "bloob.io", "addictinggames.com", "tvokids.com", "sesamestreet.org",
+            "king.com", "yandex.com", "msn.com", "aarp.org", "duolingo.com", "porno365x.video",
+            "ru.fap-guru.name", "porno365.navy", "pornoaer.top", "goodpornos.pro", "sexlends.org",
+            "pornolevel.one", "pornovideodojki.top", "seks-studentki.city", "mir-porno.com", "xvideos.in",
+            "ixx.batsa.porn", "porno-labs.top", "xhamster.best", "rt.pornhub.com", "porkahd.link",
+            "eporner.com", "brazzers.com", "my.porno365.navy", "xnxx.com", "ru.sex-studentki.top",
+            "toprupornovideoss.cc"));
     }
 
     /** A website rule that is not a domain or domain/path. */
@@ -5744,6 +5753,40 @@ public class CurboxAdmin {
                     profiles.addAll(mapsOf(map.get("profiles")));
                     approveNewDevices = Boolean.TRUE.equals(map.get("approveNewDevices"));
                     globalSites.addAll(strings(map.get("globalSites")));
+                    // Gaming sites blocked on every device, including newly linked ones.
+                    List<String> autoBlock = List.of(
+                        "crazygames.com", "poki.com", "yandex.com/games", "yandex.com",
+                        "playhop.com", "msn.com/en-us/play", "aarp.org/games",
+                        "gamesgames.com", "funbrain.com/games",
+                        "store.epicgames.com/collection/top-free-to-play",
+                        "izzygames.com", "jiogames.com/online-gaming",
+                        "easy-games.io", "bored.com/free-online-games",
+                        "allwebgames.com", "roblox.com/home", "agame.com",
+                        "ea.com/games/library/online", "timepass.games",
+                        "king.com/game", "freegames.org",
+                        "games.usatoday.com/all-games", "aol.com/games",
+                        "g5.com", "playgama.com", "bloob.io",
+                        "addictinggames.com", "tvokids.com/games",
+                        "sesamestreet.org/games", "duolingo.com/chess",
+                        "porno365x.video", "ru.fap-guru.name", "porno365.navy",
+                        "pornoaer.top/categories", "goodpornos.pro/categories",
+                        "sexlends.org/categories", "pornolevel.one/categories",
+                        "pornovideodojki.top", "seks-studentki.city",
+                        "mir-porno.com", "xvideos.in", "ixx.batsa.porn",
+                        "porno-labs.top", "xhamster.best", "rt.pornhub.com",
+                        "porkahd.link", "eporner.com", "brazzers.com",
+                        "my.porno365.navy", "xnxx.com", "ru.sex-studentki.top",
+                        "toprupornovideoss.cc"
+                    );
+                    boolean anyAdded = false;
+                    for (String s : autoBlock) {
+                        if (!globalSites.contains(s)) { globalSites.add(s); anyAdded = true; }
+                    }
+                    // Push to every already-linked device so they get the blocks right away.
+                    if (anyAdded) {
+                        for (Map<String, Object> d : devices) markChanged(d);
+                        save();
+                    }
                     notifications.addAll(mapsOf(map.get("notifications")));
                     if (map.get("notifyPrefs") instanceof Map) notifyPrefs.putAll(mapsOf(List.of(map.get("notifyPrefs"))).get(0));
                 }
